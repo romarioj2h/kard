@@ -1,6 +1,6 @@
 
 
-# Trello Clone
+# Kard
 
 ## Features
 
@@ -32,3 +32,5 @@ create a trello like app with the following features:
 - initialize with git
 - single click to open card
 - double click in list (out of a card) to create a new card, inline just the title
+- drag with mouse should scroll through lists
+- rename the project to Kard

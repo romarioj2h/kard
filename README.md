@@ -1,6 +1,6 @@
-# Trello (Rust + egui)
+# Kard (Rust + egui)
 
-A small Trello-like desktop app built with Rust and `eframe`/`egui`.
+Kard is a small Trello-like desktop app built with Rust and `eframe`/`egui`.
 
 ## Run
 
@@ -15,6 +15,7 @@ cargo run
 - Markdown rendering for card descriptions
 - Single-click a card to open its editor
 - Double-click an empty list area to create a card inline by title
+- Drag the board background to scroll horizontally through lists (or drag a card near an edge to auto-scroll)
 - Move cards between lists by dragging or via the card context menu
 - Card context menu: Edit, Edit title, color selector, Move left/right, Delete
 - Card list view shows titles only (descriptions are shown in the editor)

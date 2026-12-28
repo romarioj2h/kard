@@ -2,6 +2,7 @@
 
 mod theme;
 
+use eframe::egui::scroll_area::{DragScroll, ScrollSource};
 use eframe::egui::{
     self, Align, Align2, Button, CentralPanel, Color32, Context, CursorIcon, DragAndDrop,
     FontFamily, FontId, Frame, Id, Key, Label, LayerId, Layout, Margin, Modifiers, Order, Panel,
@@ -203,7 +204,7 @@ struct CardDrag {
     from_list: ListId,
 }
 
-struct TrelloApp {
+struct KardApp {
     lists: Vec<List>,
     next_id: u64,
     focus: Focus,
@@ -211,7 +212,7 @@ struct TrelloApp {
     dialog: Option<Dialog>,
 }
 
-impl TrelloApp {
+impl KardApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_fonts(&cc.egui_ctx);
         install_style(&cc.egui_ctx);
@@ -759,7 +760,7 @@ fn normalize_title(input: &str, fallback: &str) -> String {
     }
 }
 
-impl App for TrelloApp {
+impl App for KardApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.normalize_focus();
@@ -875,7 +876,7 @@ fn render_main(
         &painter,
         Align2::LEFT_CENTER,
         pos2(text_left, header_rect.top() + 9.0),
-        "TRELLO · YOUR WORKSPACE",
+        "KARD · YOUR WORKSPACE",
         semibold(10.0),
         ACCENT_TEXT,
         1.5,
@@ -924,6 +925,8 @@ fn render_main(
     ui.add_space(8.0);
     let board_height = (ui.available_height() - 4.0).max(180.0);
 
+    let ctx = ui.ctx().clone();
+    let board_viewport = ui.available_rect_before_wrap();
     let mut drop_targets: Vec<(ListId, Rect)> = Vec::new();
     let column_height = (board_height - 2.0).max(180.0);
     let gap = 16.0;
@@ -940,7 +943,26 @@ fn render_main(
         .max_height(column_height)
         .min_scrolled_height(column_height)
         .auto_shrink([false, false])
+        .scroll_source(ScrollSource {
+            scroll_bar: true,
+            drag: DragScroll::Always,
+            mouse_wheel: true,
+        })
+        .on_drag_cursor(CursorIcon::Grabbing)
         .show(ui, |ui| {
+            // While dragging a card, scroll the board when the pointer nears an edge.
+            if DragAndDrop::payload::<CardDrag>(&ctx).is_some()
+                && let Some(pos) = ctx.input(|i| i.pointer.interact_pos())
+            {
+                let edge = 68.0;
+                if pos.x > board_viewport.right() - edge {
+                    ui.scroll_with_delta(vec2(-14.0, 0.0));
+                    ctx.request_repaint();
+                } else if pos.x < board_viewport.left() + edge {
+                    ui.scroll_with_delta(vec2(14.0, 0.0));
+                    ctx.request_repaint();
+                }
+            }
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 for (index, list) in lists.iter().enumerate() {
@@ -1026,8 +1048,7 @@ fn render_main(
         });
 
     // Drag-and-drop: find the list under the pointer when the mouse is released.
-    if let Some(payload) = DragAndDrop::payload::<CardDrag>(&ui.ctx().clone()) {
-        let ctx = ui.ctx().clone();
+    if let Some(payload) = DragAndDrop::payload::<CardDrag>(&ctx) {
         let pointer = ctx.input(|i| i.pointer.interact_pos());
 
         if let Some(pos) = pointer {
@@ -2544,8 +2565,8 @@ fn append_inline(
 fn main() -> eframe::Result {
     let options = NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Trello — Lists & Cards")
-            .with_app_id("trello")
+            .with_title("Kard — Lists & Cards")
+            .with_app_id("kard")
             .with_inner_size([1320.0, 840.0])
             .with_min_inner_size([920.0, 640.0])
             .with_icon(app_icon()),
@@ -2554,9 +2575,9 @@ fn main() -> eframe::Result {
     };
 
     eframe::run_native(
-        "Trello",
+        "Kard",
         options,
-        Box::new(|cc| Ok(Box::new(TrelloApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(KardApp::new(cc)))),
     )
 }
 
@@ -2565,7 +2586,7 @@ mod tests {
     use super::*;
     use egui::{Event, RawInput};
 
-    fn press(app: &mut TrelloApp, key: Key) {
+    fn press(app: &mut KardApp, key: Key) {
         let ctx = Context::default();
         let raw = RawInput {
             events: vec![Event::Key {
@@ -2582,13 +2603,13 @@ mod tests {
         let _ = ctx.end_pass();
     }
 
-    fn card_title(app: &TrelloApp, id: CardId) -> String {
+    fn card_title(app: &KardApp, id: CardId) -> String {
         app.locate_card(id).map(|(_, c)| c.title.clone()).unwrap()
     }
 
     #[test]
     fn arrow_keys_navigate_cards_and_lists() {
-        let mut app = TrelloApp::seeded();
+        let mut app = KardApp::seeded();
         let todo = app.lists[0].id;
         let first_todo = app.lists[0].cards[0].id;
         assert_eq!(
@@ -2645,7 +2666,7 @@ mod tests {
 
     #[test]
     fn enter_opens_card_editor() {
-        let mut app = TrelloApp::seeded();
+        let mut app = KardApp::seeded();
         let first = app.lists[0].cards[0].id;
         press(&mut app, Key::Enter);
         match app.dialog {
@@ -2656,7 +2677,7 @@ mod tests {
 
     #[test]
     fn double_click_list_creates_card_inline() {
-        let mut app = TrelloApp::seeded();
+        let mut app = KardApp::seeded();
         let done = app.lists[2].id;
         let before = app.lists[2].cards.len();
 
@@ -2685,7 +2706,7 @@ mod tests {
 
     #[test]
     fn moving_deleting_and_editing_items() {
-        let mut app = TrelloApp::seeded();
+        let mut app = KardApp::seeded();
         let todo = app.lists[0].id;
         let doing = app.lists[1].id;
         let card = app.lists[0].cards[1].id;
