@@ -137,6 +137,11 @@ enum InlineEdit {
         text: String,
         focus: bool,
     },
+    NewCard {
+        list: ListId,
+        text: String,
+        focus: bool,
+    },
 }
 
 enum Dialog {
@@ -180,6 +185,8 @@ enum UiAction {
     OpenEditList(ListId),
     OpenEditListTitle(ListId),
     OpenNewCard(ListId),
+    OpenNewCardInline(ListId),
+    CreateCardInline { list: ListId, title: String },
     OpenEditCard(CardId),
     OpenEditCardTitle(CardId),
     DeleteList(ListId),
@@ -519,6 +526,36 @@ impl TrelloApp {
                     focus_title: true,
                 });
             }
+            UiAction::OpenNewCardInline(list) => {
+                if self.list_index(list).is_some() {
+                    self.focus = Focus {
+                        list: Some(list),
+                        card: None,
+                    };
+                    self.inline_edit = Some(InlineEdit::NewCard {
+                        list,
+                        text: String::new(),
+                        focus: true,
+                    });
+                }
+            }
+            UiAction::CreateCardInline { list, title } => {
+                let id = CardId(self.next_id);
+                self.next_id += 1;
+                let title = normalize_title(&title, "Untitled card");
+                if let Some(target) = self.lists.iter_mut().find(|l| l.id == list) {
+                    target.cards.push(Card {
+                        id,
+                        title,
+                        description: String::new(),
+                        color: PaletteColor::Slate,
+                    });
+                    self.focus = Focus {
+                        list: Some(list),
+                        card: Some(id),
+                    };
+                }
+            }
             UiAction::OpenEditCard(id) => self.open_edit_card(id),
             UiAction::OpenEditCardTitle(id) => self.open_edit_card_title(id),
             UiAction::DeleteCard(id) => self.delete_card(id),
@@ -602,7 +639,8 @@ impl TrelloApp {
         }
         if matches!(
             &self.inline_edit,
-            Some(InlineEdit::ListTitle { list, .. }) if *list == list_id
+            Some(InlineEdit::ListTitle { list, .. } | InlineEdit::NewCard { list, .. })
+                if *list == list_id
         ) {
             self.inline_edit = None;
         }
@@ -1158,7 +1196,7 @@ fn render_footer(ui: &mut Ui, lists: &[List], width: f32) {
         painter.text(
             pos2(right, cy),
             Align2::RIGHT_CENTER,
-            "Arrow keys navigate  ·  Enter edits  ·  Right-click a card",
+            "Click a card to edit  ·  Double-click list to add  ·  Right-click a card",
             regular(11.5),
             FAINT,
         );
@@ -1310,6 +1348,22 @@ fn render_list_contents(
     );
     ui.add_space(8.0);
 
+    let body_rect = ui.available_rect_before_wrap();
+    let body_response = ui
+        .interact(
+            body_rect,
+            ui.make_persistent_id(("list_body", list.id.0)),
+            Sense::click(),
+        )
+        .on_hover_text("Double-click to add a card");
+    if body_response.double_clicked() && inline_edit.is_none() {
+        actions.push(UiAction::OpenNewCardInline(list.id));
+    }
+
+    let creating_here = matches!(
+        inline_edit,
+        Some(InlineEdit::NewCard { list: id, .. }) if *id == list.id
+    );
     let cards_max_h = (inner_height - 58.0 - 42.0).max(72.0);
     ScrollArea::vertical()
         .id_salt(("cards_scroll", list.id.0))
@@ -1317,7 +1371,7 @@ fn render_list_contents(
         .auto_shrink([false, true])
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            if list.cards.is_empty() {
+            if list.cards.is_empty() && !creating_here {
                 render_empty_list_placeholder(ui);
             }
             for card in &list.cards {
@@ -1333,6 +1387,9 @@ fn render_list_contents(
                     scroll_to_focus,
                 );
                 ui.add_space(8.0);
+            }
+            if creating_here {
+                render_inline_new_card(ui, list.id, inline_edit, actions);
             }
         });
 
@@ -1361,17 +1418,80 @@ fn render_empty_list_placeholder(ui: &mut Ui) {
     painter.text(
         pos2(rect.center().x, rect.center().y - 8.0),
         Align2::CENTER_CENTER,
-        "No cards yet",
+        "Double-click to add a card",
         medium(12.5),
         MUTED,
     );
     painter.text(
         pos2(rect.center().x, rect.center().y + 11.0),
         Align2::CENTER_CENTER,
-        "Add one below or drop a card here",
+        "or drag a card here",
         regular(11.0),
         FAINT,
     );
+}
+
+fn render_inline_new_card(
+    ui: &mut Ui,
+    list_id: ListId,
+    inline_edit: &mut Option<InlineEdit>,
+    actions: &mut Vec<UiAction>,
+) {
+    let frame = Frame::new()
+        .fill(CARD)
+        .stroke(Stroke::new(1.5, ACCENT))
+        .corner_radius(12)
+        .inner_margin(Margin {
+            left: 15,
+            right: 12,
+            top: 10,
+            bottom: 10,
+        })
+        .shadow(Shadow {
+            offset: [0, 4],
+            blur: 18,
+            spread: 0,
+            color: alpha(ACCENT, 36),
+        });
+    let mut requested_scroll = false;
+    let frame_response = frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        if let Some(InlineEdit::NewCard { text, focus, .. }) = inline_edit.as_mut() {
+            let response = ui.add(
+                TextEdit::singleline(text)
+                    .frame(Frame::NONE)
+                    .hint_text("Card title…")
+                    .desired_width(f32::INFINITY)
+                    .font(semibold(14.5))
+                    .text_color(INK)
+                    .margin(Margin::symmetric(0, 3)),
+            );
+            if *focus {
+                response.request_focus();
+                *focus = false;
+                requested_scroll = true;
+            }
+            let escape = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+            let enter = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+            if escape {
+                *inline_edit = None;
+            } else if enter || response.lost_focus() {
+                let value = text.trim().to_owned();
+                *inline_edit = None;
+                if !value.is_empty() {
+                    actions.push(UiAction::CreateCardInline {
+                        list: list_id,
+                        title: value,
+                    });
+                }
+            }
+        }
+    });
+    let rect = frame_response.response.rect;
+    paint_card_accent(ui, rect, PaletteColor::Slate.accent());
+    if requested_scroll {
+        ui.scroll_to_rect(rect, Some(Align::Center));
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1515,12 +1635,6 @@ fn render_card(
     }
 
     if response.clicked() {
-        actions.push(UiAction::SetFocus {
-            list: list.id,
-            card: Some(card.id),
-        });
-    }
-    if response.double_clicked() {
         actions.push(UiAction::OpenEditCard(card.id));
     }
 
@@ -2538,6 +2652,35 @@ mod tests {
             Some(Dialog::EditCard { card, .. }) => assert_eq!(card, first),
             _ => panic!("expected edit-card dialog"),
         }
+    }
+
+    #[test]
+    fn double_click_list_creates_card_inline() {
+        let mut app = TrelloApp::seeded();
+        let done = app.lists[2].id;
+        let before = app.lists[2].cards.len();
+
+        app.apply_action(UiAction::OpenNewCardInline(done));
+        assert!(matches!(
+            app.inline_edit,
+            Some(InlineEdit::NewCard { list, .. }) if list == done
+        ));
+
+        app.apply_action(UiAction::CreateCardInline {
+            list: done,
+            title: "  Inline card  ".to_string(),
+        });
+        assert_eq!(app.lists[2].cards.len(), before + 1);
+        let new_card = app.lists[2].cards.last().unwrap();
+        assert_eq!(new_card.title, "Inline card");
+        assert_eq!(new_card.color, PaletteColor::Slate);
+        assert_eq!(
+            app.focus,
+            Focus {
+                list: Some(done),
+                card: Some(new_card.id)
+            }
+        );
     }
 
     #[test]

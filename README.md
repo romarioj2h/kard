@@ -13,6 +13,8 @@ cargo run
 - Create, edit, and delete lists (title + color)
 - Create, edit, and delete cards (title + Markdown description + color)
 - Markdown rendering for card descriptions
+- Single-click a card to open its editor
+- Double-click an empty list area to create a card inline by title
 - Move cards between lists by dragging or via the card context menu
 - Card context menu: Edit, Edit title, color selector, Move left/right, Delete
 - Card list view shows titles only (descriptions are shown in the editor)

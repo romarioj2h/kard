@@ -30,3 +30,5 @@ create a trello like app with the following features:
 - do not show preview of the card in the list view
 - remove side panel
 - initialize with git
+- single click to open card
+- double click in list (out of a card) to create a new card, inline just the title
