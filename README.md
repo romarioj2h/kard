@@ -1,0 +1,25 @@
+# Trello (Rust + egui)
+
+A small Trello-like desktop app built with Rust and `eframe`/`egui`.
+
+## Run
+
+```bash
+cargo run
+```
+
+## Features
+
+- Create, edit, and delete lists (title + color)
+- Create, edit, and delete cards (title + Markdown description + color)
+- Markdown rendering for card descriptions
+- Move cards between lists by dragging or via the card context menu
+- Card context menu: Edit, Edit title, color selector, Move left/right, Delete
+- Card list view shows titles only (descriptions are shown in the editor)
+- Full-width board layout with no side panel
+- Inline title editing for cards and lists
+- Keyboard navigation:
+  - Arrow keys: move between lists and cards
+  - Enter: edit the focused card (or list)
+  - Esc: save edits (cancels when creating a new card/list)
+- Dialogs save with Ctrl+Enter or Esc (when editing)
