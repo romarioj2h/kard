@@ -791,7 +791,7 @@ impl App for KardApp {
             .frame(Frame::new().fill(BG).inner_margin(Margin {
                 left: 32,
                 right: 28,
-                top: 24,
+                top: 18,
                 bottom: 0,
             }))
             .show(ui, |ui| {
@@ -865,43 +865,43 @@ fn render_main(
     scroll_to_focus: bool,
 ) {
     let width = ui.available_width();
-    let header_h = 86.0;
+    let header_h = 64.0;
     let (header_rect, _) = ui.allocate_exact_size(vec2(width, header_h), Sense::hover());
     let painter = ui.painter_at(header_rect);
     let left = header_rect.left() + CARD_INSET;
 
-    paint_board_logo(&painter, pos2(left + 22.0, header_rect.top() + 43.0), 44.0);
-    let text_left = left + 58.0;
+    paint_board_logo(&painter, pos2(left + 17.0, header_rect.top() + 32.0), 34.0);
+    let text_left = left + 46.0;
     paint_tracked(
         &painter,
         Align2::LEFT_CENTER,
-        pos2(text_left, header_rect.top() + 9.0),
+        pos2(text_left, header_rect.top() + 5.0),
         "KARD · YOUR WORKSPACE",
-        semibold(10.0),
+        semibold(9.0),
         ACCENT_TEXT,
-        1.5,
+        1.4,
     );
     painter.text(
-        pos2(text_left, header_rect.top() + 20.0),
+        pos2(text_left, header_rect.top() + 13.0),
         Align2::LEFT_TOP,
         "All lists",
-        bold(32.0),
+        bold(26.0),
         INK,
     );
     painter.text(
-        pos2(text_left, header_rect.top() + 65.0),
+        pos2(text_left, header_rect.top() + 44.0),
         Align2::LEFT_TOP,
         "Everything in motion, on one calm canvas.",
-        regular(14.0),
+        regular(12.5),
         MUTED,
     );
 
     let new_list_rect = Rect::from_min_size(
         pos2(
-            header_rect.right() - CARD_INSET - 136.0,
-            header_rect.top() + 30.0,
+            header_rect.right() - CARD_INSET - 124.0,
+            header_rect.top() + 15.0,
         ),
-        vec2(136.0, 40.0),
+        vec2(124.0, 34.0),
     );
     if coral_button(
         ui,
@@ -913,7 +913,7 @@ fn render_main(
         actions.push(UiAction::OpenNewList);
     }
 
-    ui.add_space(10.0);
+    ui.add_space(6.0);
 
     if lists.is_empty() {
         let board_height = (ui.available_height() - 4.0).max(180.0);
