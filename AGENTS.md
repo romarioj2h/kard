@@ -28,11 +28,11 @@ cargo build --release --offline   # release binary at target/release/kard
   - List/card creation, editing, deletion, moving, drag-and-drop, keyboard shortcuts, context menus, inline title editing, and inline new-card creation.
   - Modal dialogs for creating/editing lists and cards, color picker, and card title/description form.
   - `main()` creates the native window (`Kard — Lists & Cards`, app id `kard`, embedded app icon).
-- `src/rich_text.rs`
-  - Rich text description model (`RichDoc`, `StyleRange`, `LinkRange`, `RichImage`, `BlockKind`, `InlineStyle`).
-  - Rich editor state (`RichEditorState`) and toolbar/editor rendering.
-  - Inline links editor, image panel/gallery, image texture cache/loading.
-  - Tests for rich text model behavior.
+- `src/markdown.rs`
+  - Markdown card description editor (`MarkdownEditorState`) with source `TextEdit` and rendered preview.
+  - Markdown renderer (headings, bold/italic/code, lists, quotes, code blocks, clickable links, rendered images).
+  - Clipboard image paste/drop support (`arboard`, PNG data URIs), image texture cache/loading.
+  - Tests for Markdown parsing, image paste detection, and preview rendering.
 - `src/theme.rs`
   - Design palette constants, embedded Inter font installer, global light theme style.
   - Hand-painted icon helpers (`paint_check`, `paint_plus`, `paint_pencil`, `paint_trash`, etc.) and procedural app icon.
@@ -53,7 +53,7 @@ The app follows the warm, calm style of the sibling `todo` app:
 - Header is compact (64 px) with logo mark, overline `KARD · YOUR WORKSPACE`, title, subtitle, and coral `+ New list` pill button.
 - No side panel. The board is full-width; columns auto-size between 300–392 px for up to 4 lists and use 320 px for more (horizontal scroll).
 - Card list view shows **only card titles** — descriptions are edited in the modal only. Do not reintroduce description previews on the board.
-- Toast/tooltips are not used for toolbar buttons; rich editor toolbar hover must remain a static, non-animated fill/border change (no flicker).
+- Toast/tooltips are not used for toolbar buttons; keep hover states static without flicker.
 
 ## Interaction behavior (must preserve)
 
@@ -77,24 +77,22 @@ The app follows the warm, calm style of the sibling `todo` app:
 - **Lists**: colored top bar/indicator, title, card count badge, pencil/trash icon buttons, pinned `+ Add card` button at bottom, scrollable card area.
 - **Cards**: tinted background by color, colored left accent strip, focus coral ring, soft shadow, context menu, hover highlight, drag ghost.
 
-## Rich text editor
+## Markdown editor
 
-Implemented without external editor crates in `src/rich_text.rs`:
+Implemented without external Markdown/editor crates in `src/markdown.rs`:
 
-- `RichDoc` stores arbitrary plain `text`, inline style ranges (`bold`, `italic`, `code`), block kinds per line (`Paragraph`, `Heading1`, `Heading2`, `Bullet`, `Numbered`, `Quote`), inline link ranges, and attached images.
-- The description editor is a custom canvas widget (not `TextEdit`): every frame it builds a `LayoutJob`/`Galley` directly from `RichDoc`, paints selection, caret, placeholder, and gutter markers (bullets/numbers/quotes), and handles input itself. Keyboard support includes typing, Enter/Backspace/Delete, arrows, Home/End, Shift selection, Ctrl/Cmd word movement, Ctrl/Cmd+A, copy/cut/paste, and undo/redo (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y). Mouse supports click placement, drag selection, and double-click word selection.
-- Toolbar buttons: Bold, Italic, inline code, H1, H2, Bulleted list, Numbered list, Quote, Link, Image. Active states reflect current selection/line.
-- Inline style toggles operate on selected text; with a collapsed cursor they toggle the current word, or set a pending style for the next inserted characters.
-- Text edits update style ranges, block kinds (newlines split/merge lines), and link ranges through a character-level prefix/suffix diff in `RichDoc::handle_text_change`.
-- Links: inline panel with text + URL; supports apply/edit/remove, auto-prefixes `https://` when no scheme, renders blue underlined in the editor, follows text edits, and opens in the browser when clicked (hand cursor on hover). Pressing Enter at the end of a link ends the link on the new line.
-- Images: inline panel with source + optional alt text; supported sources: local paths (`~/...`, `/...`, `file://...`), `data:image/...;base64,...`, and `http(s)` URLs (downloaded via `curl`). Decoded with the `image` crate (`png`, `jpeg`, `bmp` features) and cached as `TextureHandle`s in `RichEditorState`. Preview gallery below the editor with Remove buttons.
-- Image paste/drop: `KardApp::raw_input_hook` calls `rich_text::handle_paste_input`, which consumes clipboard images via `arboard` (stored as PNG data URIs), image paths/`file://` URIs/data URIs in clipboard text, clipboard file lists, and dropped image files. It also handles image-only Ctrl/Cmd+V (where egui-winit emits no `Event::Paste`) by watching the V key-release while the editor is focused. The Image panel also has a `Paste clipboard` button.
-- Dialog hint copy: "Select text and use the toolbar to format it  ·  Ctrl+V pastes images". No Markdown syntax/UI remains.
+- Card descriptions are stored as Markdown `String`s.
+- `markdown_editor` renders a multiline Markdown source `TextEdit` (explicit id `card_description_markdown`) with a live rendered preview below when non-empty.
+- Markdown preview supports headings (`#`–`######`), bold (`**`), italic (`*`), inline code, fenced code blocks, horizontal rules, quotes, bullet/numbered lists, links (`[text](url)`), and images (`![alt](source)`).
+- Links in the preview are blue/underlined, show a hand cursor on hover, and open in the browser when clicked.
+- Images in the preview support local paths (`~/...`, `/...`, `file://...`), `data:image/...;base64,...`, and `http(s)` URLs (downloaded via `curl`). Decoded with the `image` crate (`png`, `jpeg`, `bmp` features) and cached as `TextureHandle`s in `MarkdownEditorState`.
+- Image paste/drop: `KardApp::raw_input_hook` calls `markdown::handle_paste_input`, which consumes clipboard images via `arboard` (stored as PNG data URIs), image paths/`file://` URIs/data URIs in clipboard text, clipboard file lists, and dropped image files. It also handles image-only Ctrl/Cmd+V (where egui-winit emits no `Event::Paste`) by watching the V key-release while the description editor is focused. Pending image markdown is inserted at the TextEdit cursor/selection as `![alt](source)`.
+- Editor hint label: "Markdown  ·  Ctrl+V pastes images". No rich text toolbar or custom canvas editor is used.
 
 ## Data model / state notes
 
 - IDs are monotonic `u64` wrappers `ListId` / `CardId`; next ID is `next_id` in `KardApp`.
-- Seed data is created in `KardApp::seeded()` (3 lists, 4 cards, including sample rich text formatting).
+- Seed data is created in `KardApp::seeded()` (3 lists, 4 cards, including sample Markdown formatting).
 - **No persistence**: state is in-memory only; restarting resets to seed data. Do not assume serialization exists.
 - Actions flow through `UiAction` collected during immediate-mode rendering, applied after rendering via `KardApp::apply_action` (keeps borrows simple). Follow this pattern when adding interactions.
 - Text input uses explicit `Id`s via `ui.make_persistent_id(...)`.
@@ -112,7 +110,7 @@ Implemented without external editor crates in `src/rich_text.rs`:
 ## Testing conventions
 
 - Run `cargo test --offline` before committing.
-- Existing tests cover keyboard navigation, Enter-to-edit, inline card creation, moving/deleting/editing actions, card color updates, rich text style/block/link edits, text insertion/deletion, undo/redo, boundary helpers, image paste detection, and editor rendering.
+- Existing tests cover keyboard navigation, Enter-to-edit, inline card creation, moving/deleting/editing actions, card color updates, Markdown image extraction, inline link ranges, image paste detection, base64 handling, and Markdown editor preview rendering.
 - When changing model/action logic, add or update unit tests in the same file (`#[cfg(test)] mod tests`) rather than relying only on manual UI checks.
 
 ## Git

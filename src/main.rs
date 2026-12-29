@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod rich_text;
+mod markdown;
 mod theme;
 
 use eframe::egui::scroll_area::{DragScroll, ScrollSource};
@@ -12,7 +12,7 @@ use eframe::egui::{
 };
 use eframe::epaint::Shadow;
 use eframe::{App, NativeOptions};
-use rich_text::{BlockKind, InlineStyle, RichDoc, RichEditorState, rich_text_editor};
+use markdown::{MarkdownEditorState, markdown_editor};
 use theme::*;
 
 const LIST_WIDTH: f32 = 320.0;
@@ -110,7 +110,7 @@ struct CardId(u64);
 struct Card {
     id: CardId,
     title: String,
-    description: RichDoc,
+    description: String,
     color: PaletteColor,
 }
 
@@ -162,34 +162,25 @@ enum Dialog {
     NewCard {
         list: ListId,
         title: String,
-        description: RichDoc,
-        editor: RichEditorState,
+        description: String,
+        editor: MarkdownEditorState,
         color: PaletteColor,
         focus_title: bool,
     },
     EditCard {
         card: CardId,
         title: String,
-        description: RichDoc,
-        editor: RichEditorState,
+        description: String,
+        editor: MarkdownEditorState,
         color: PaletteColor,
         focus_title: bool,
     },
 }
 
 impl Dialog {
-    fn rich_editor_mut(&mut self) -> Option<(&mut RichDoc, &mut RichEditorState)> {
+    fn markdown_editor_mut(&mut self) -> Option<&mut MarkdownEditorState> {
         match self {
-            Dialog::NewCard {
-                description,
-                editor,
-                ..
-            }
-            | Dialog::EditCard {
-                description,
-                editor,
-                ..
-            } => Some((description, editor)),
+            Dialog::NewCard { editor, .. } | Dialog::EditCard { editor, .. } => Some(editor),
             _ => None,
         }
     }
@@ -255,66 +246,33 @@ impl KardApp {
         let doing = app.seed_list("In Progress", PaletteColor::Orange);
         let done = app.seed_list("Done", PaletteColor::Green);
 
-        let mut plan = RichDoc::from_plain(
-            "Define the goal\nBreak it into tasks\nUse rich text in descriptions",
+        let first = app.seed_card(
+            todo,
+            "Plan project",
+            "**Define** the goal\n- *Break* it into tasks\n- Use `markdown` in descriptions",
+            PaletteColor::Slate,
         );
-        plan.blocks = vec![BlockKind::Heading2, BlockKind::Bullet, BlockKind::Bullet];
-        plan.style_phrase(
-            "Define",
-            InlineStyle {
-                bold: true,
-                ..Default::default()
-            },
-        );
-        plan.style_phrase(
-            "Break",
-            InlineStyle {
-                italic: true,
-                ..Default::default()
-            },
-        );
-        plan.style_phrase(
-            "rich text",
-            InlineStyle {
-                bold: true,
-                ..Default::default()
-            },
-        );
-        let first = app.seed_card(todo, "Plan project", plan, PaletteColor::Slate);
 
         app.seed_card(
             todo,
             "Buy groceries",
-            RichDoc::from_plain("Milk, eggs, bread, and coffee"),
+            "Milk, eggs, bread, and coffee",
             PaletteColor::Orange,
         );
 
-        let mut build = RichDoc::from_plain(
-            "Board features\nLists, cards, drag & drop, keyboard navigation.\nAlmost done — polish the details.",
+        app.seed_card(
+            doing,
+            "Build the board UI",
+            "Lists, cards, drag & drop, keyboard navigation.\n\n**Almost done!**",
+            PaletteColor::Blue,
         );
-        build.blocks = vec![
-            BlockKind::Heading2,
-            BlockKind::Paragraph,
-            BlockKind::Paragraph,
-        ];
-        build.style_phrase(
-            "Almost done",
-            InlineStyle {
-                bold: true,
-                ..Default::default()
-            },
-        );
-        app.seed_card(doing, "Build the board UI", build, PaletteColor::Blue);
 
-        let mut setup = RichDoc::from_plain("Rust + egui\nRun cargo run to launch the app.");
-        setup.style_phrase(
-            "cargo run",
-            InlineStyle {
-                code: true,
-                ..Default::default()
-            },
+        app.seed_card(
+            done,
+            "Set up Rust project",
+            "`cargo run` launches the app.",
+            PaletteColor::Green,
         );
-        app.seed_card(done, "Set up Rust project", setup, PaletteColor::Green);
 
         app.focus = Focus {
             list: Some(todo),
@@ -339,7 +297,7 @@ impl KardApp {
         &mut self,
         list: ListId,
         title: &str,
-        description: RichDoc,
+        description: &str,
         color: PaletteColor,
     ) -> CardId {
         let id = CardId(self.next_id);
@@ -348,7 +306,7 @@ impl KardApp {
             list.cards.push(Card {
                 id,
                 title: title.to_owned(),
-                description,
+                description: description.to_owned(),
                 color,
             });
         }
@@ -513,7 +471,7 @@ impl KardApp {
                 card: card_id,
                 title,
                 description,
-                editor: RichEditorState::default(),
+                editor: MarkdownEditorState::default(),
                 color,
                 focus_title: true,
             });
@@ -581,8 +539,8 @@ impl KardApp {
                 self.dialog = Some(Dialog::NewCard {
                     list,
                     title: String::new(),
-                    description: RichDoc::default(),
-                    editor: RichEditorState::default(),
+                    description: String::new(),
+                    editor: MarkdownEditorState::default(),
                     color: PaletteColor::Slate,
                     focus_title: true,
                 });
@@ -608,7 +566,7 @@ impl KardApp {
                     target.cards.push(Card {
                         id,
                         title,
-                        description: RichDoc::default(),
+                        description: String::new(),
                         color: PaletteColor::Slate,
                     });
                     self.focus = Focus {
@@ -821,10 +779,10 @@ fn normalize_title(input: &str, fallback: &str) -> String {
 }
 
 impl App for KardApp {
-    fn raw_input_hook(&mut self, _ctx: &Context, raw_input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &Context, raw_input: &mut egui::RawInput) {
         if let Some(dialog) = self.dialog.as_mut() {
-            if let Some((description, editor)) = dialog.rich_editor_mut() {
-                rich_text::handle_paste_input(raw_input, description, editor);
+            if let Some(editor) = dialog.markdown_editor_mut() {
+                markdown::handle_paste_input(ctx, raw_input, editor);
             }
         }
     }
@@ -2037,8 +1995,8 @@ fn styled_field(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> Response) -> Respo
 fn card_form(
     ui: &mut Ui,
     title: &mut String,
-    description: &mut RichDoc,
-    editor: &mut RichEditorState,
+    description: &mut String,
+    editor: &mut MarkdownEditorState,
     color: &mut PaletteColor,
     focus_title: &mut bool,
 ) {
@@ -2061,14 +2019,8 @@ fn card_form(
     }
 
     ui.add_space(12.0);
-    paint_field_label(ui, "DESCRIPTION");
-    rich_text_editor(ui, description, editor);
-    ui.add_space(4.0);
-    ui.label(
-        RichText::new("Select text and use the toolbar to format it  ·  Ctrl+V pastes images")
-            .font(regular(11.0))
-            .color(FAINT),
-    );
+    paint_field_label(ui, "DESCRIPTION · MARKDOWN");
+    markdown_editor(ui, description, editor);
 
     ui.add_space(12.0);
     paint_field_label(ui, &format!("COLOR · {}", color.label().to_uppercase()));
