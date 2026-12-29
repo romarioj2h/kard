@@ -3,6 +3,9 @@
 mod markdown;
 mod theme;
 
+use std::fs;
+use std::path::{Path, PathBuf};
+
 use eframe::egui::scroll_area::{DragScroll, ScrollSource};
 use eframe::egui::{
     self, Align, Align2, Button, CentralPanel, Color32, Context, CursorIcon, DragAndDrop, FontId,
@@ -13,13 +16,14 @@ use eframe::egui::{
 use eframe::epaint::Shadow;
 use eframe::{App, NativeOptions};
 use markdown::{MarkdownEditorState, markdown_editor};
+use serde::{Deserialize, Serialize};
 use theme::*;
 
 const LIST_WIDTH: f32 = 320.0;
 const FOOTER_HEIGHT: f32 = 38.0;
 const CARD_INSET: f32 = 2.0;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 enum PaletteColor {
     Slate,
     Red,
@@ -100,13 +104,13 @@ impl PaletteColor {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 struct ListId(u64);
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 struct CardId(u64);
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Card {
     id: CardId,
     title: String,
@@ -114,12 +118,21 @@ struct Card {
     color: PaletteColor,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct List {
     id: ListId,
     title: String,
     color: PaletteColor,
     cards: Vec<Card>,
+}
+
+const STATE_VERSION: u32 = 1;
+
+#[derive(Serialize, Deserialize)]
+struct PersistedState {
+    version: u32,
+    next_id: u64,
+    lists: Vec<List>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -223,6 +236,7 @@ struct KardApp {
     focus: Focus,
     inline_edit: Option<InlineEdit>,
     dialog: Option<Dialog>,
+    dirty: bool,
 }
 
 impl KardApp {
@@ -230,7 +244,61 @@ impl KardApp {
         install_fonts(&cc.egui_ctx);
         install_style(&cc.egui_ctx);
         configure_style(&cc.egui_ctx);
-        Self::seeded()
+        Self::load_persisted().unwrap_or_else(Self::seeded)
+    }
+
+    fn load_persisted() -> Option<Self> {
+        Self::load_from_path(&state_file_path())
+    }
+
+    fn load_from_path(path: &Path) -> Option<Self> {
+        let raw = fs::read_to_string(path).ok()?;
+        let persisted: PersistedState = serde_json::from_str(&raw).ok()?;
+        let mut next_id = persisted.next_id.max(1);
+        for list in &persisted.lists {
+            next_id = next_id.max(list.id.0.saturating_add(1));
+            for card in &list.cards {
+                next_id = next_id.max(card.id.0.saturating_add(1));
+            }
+        }
+        Some(Self {
+            lists: persisted.lists,
+            next_id,
+            focus: Focus::default(),
+            inline_edit: None,
+            dialog: None,
+            dirty: false,
+        })
+    }
+
+    fn save_to_path(&self, path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| format!("Could not create data folder: {err}"))?;
+        }
+        let persisted = PersistedState {
+            version: STATE_VERSION,
+            next_id: self.next_id,
+            lists: self.lists.clone(),
+        };
+        let json = serde_json::to_string_pretty(&persisted)
+            .map_err(|err| format!("Could not serialize state: {err}"))?;
+        let temp_path = path.with_extension("json.tmp");
+        fs::write(&temp_path, json).map_err(|err| format!("Could not write state: {err}"))?;
+        if fs::rename(&temp_path, path).is_err() {
+            let _ = fs::remove_file(path);
+            fs::rename(&temp_path, path)
+                .map_err(|err| format!("Could not replace state file: {err}"))?;
+        }
+        Ok(())
+    }
+
+    fn save_persisted(&mut self) {
+        let path = state_file_path();
+        if let Err(err) = self.save_to_path(&path) {
+            eprintln!("Kard: could not save state to {}: {err}", path.display());
+        }
+        self.dirty = false;
     }
 
     fn seeded() -> Self {
@@ -240,6 +308,7 @@ impl KardApp {
             focus: Focus::default(),
             inline_edit: None,
             dialog: None,
+            dirty: false,
         };
 
         let todo = app.seed_list("To Do", PaletteColor::Blue);
@@ -573,25 +642,37 @@ impl KardApp {
                         list: Some(list),
                         card: Some(id),
                     };
+                    self.dirty = true;
                 }
             }
             UiAction::OpenEditCard(id) => self.open_edit_card(id),
             UiAction::OpenEditCardTitle(id) => self.open_edit_card_title(id),
-            UiAction::DeleteCard(id) => self.delete_card(id),
-            UiAction::DeleteList(id) => self.delete_list(id),
+            UiAction::DeleteCard(id) => {
+                self.delete_card(id);
+                self.dirty = true;
+            }
+            UiAction::DeleteList(id) => {
+                self.delete_list(id);
+                self.dirty = true;
+            }
             UiAction::SetCardColor { card, color } => {
                 for list in &mut self.lists {
                     if let Some(card) = list.cards.iter_mut().find(|c| c.id == card) {
                         card.color = color;
+                        self.dirty = true;
                         break;
                     }
                 }
             }
-            UiAction::MoveCardToList { card, to_list } => self.move_card(card, to_list),
+            UiAction::MoveCardToList { card, to_list } => {
+                self.move_card(card, to_list);
+                self.dirty = true;
+            }
             UiAction::CommitInlineListTitle { list, text } => {
                 if let Some(list) = self.lists.iter_mut().find(|l| l.id == list) {
                     let fallback = list.title.clone();
                     list.title = normalize_title(&text, &fallback);
+                    self.dirty = true;
                 }
             }
             UiAction::CommitInlineCardTitle { card, text } => {
@@ -599,6 +680,7 @@ impl KardApp {
                     if let Some(card) = list.cards.iter_mut().find(|c| c.id == card) {
                         let fallback = card.title.clone();
                         card.title = normalize_title(&text, &fallback);
+                        self.dirty = true;
                         break;
                     }
                 }
@@ -692,6 +774,7 @@ impl KardApp {
     }
 
     fn save_dialog(&mut self, dialog: Dialog) {
+        self.dirty = true;
         match dialog {
             Dialog::NewList { title, color, .. } => {
                 let id = ListId(self.next_id);
@@ -769,6 +852,31 @@ impl KardApp {
     }
 }
 
+fn state_file_path() -> PathBuf {
+    let base = if cfg!(target_os = "windows") {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|home| {
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+        })
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(|home| PathBuf::from(home).join(".local").join("share"))
+            })
+    };
+    base.unwrap_or_else(std::env::temp_dir)
+        .join("kard")
+        .join("state.json")
+}
+
 fn normalize_title(input: &str, fallback: &str) -> String {
     let trimmed = input.trim();
     if trimmed.is_empty() {
@@ -844,6 +952,9 @@ impl App for KardApp {
             }
         }
         self.normalize_focus();
+        if self.dirty {
+            self.save_persisted();
+        }
     }
 }
 
@@ -2599,5 +2710,46 @@ mod tests {
         app.apply_action(UiAction::DeleteList(todo));
         assert_eq!(app.lists.len(), 2);
         assert!(app.list_index(todo).is_none());
+    }
+
+    #[test]
+    fn state_roundtrips_through_disk() {
+        let mut app = KardApp::seeded();
+        let list_id = app.lists[0].id;
+        let card_id = app.lists[0].cards[0].id;
+        app.apply_action(UiAction::CommitInlineListTitle {
+            list: list_id,
+            text: "Persisted list".to_string(),
+        });
+        app.save_dialog(Dialog::EditCard {
+            card: card_id,
+            title: "Persisted card".to_string(),
+            description: "## Saved description\n- item".to_string(),
+            editor: MarkdownEditorState::default(),
+            color: PaletteColor::Teal,
+            focus_title: false,
+        });
+        assert!(app.dirty);
+
+        let path = std::env::temp_dir().join(format!(
+            "kard-state-test-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        app.save_to_path(&path).unwrap();
+        let loaded = KardApp::load_from_path(&path).unwrap();
+        assert_eq!(loaded.lists.len(), app.lists.len());
+        assert_eq!(loaded.lists[0].title, "Persisted list");
+        let card = loaded.locate_card(card_id).unwrap().1;
+        assert_eq!(card.title, "Persisted card");
+        assert_eq!(card.description, "## Saved description\n- item");
+        assert_eq!(card.color, PaletteColor::Teal);
+        assert_eq!(loaded.next_id, app.next_id);
+
+        assert!(KardApp::load_from_path(&path.with_extension("missing")).is_none());
+        let _ = fs::remove_file(&path);
     }
 }

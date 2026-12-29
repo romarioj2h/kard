@@ -93,7 +93,7 @@ Implemented without external Markdown/editor crates in `src/markdown.rs`:
 
 - IDs are monotonic `u64` wrappers `ListId` / `CardId`; next ID is `next_id` in `KardApp`.
 - Seed data is created in `KardApp::seeded()` (3 lists, 4 cards, including sample Markdown formatting).
-- **No persistence**: state is in-memory only; restarting resets to seed data. Do not assume serialization exists.
+- **Persistence**: `KardApp` saves lists, cards, descriptions, colors, ordering, and `next_id` as JSON to `state_file_path()` (`$XDG_DATA_HOME/kard/state.json` or `~/.local/share/kard/state.json` on Linux, `Application Support/kard/state.json` on macOS, `%APPDATA%/kard/state.json` on Windows). State is loaded on startup and saved whenever `KardApp.dirty` is set; missing/corrupt files fall back to `KardApp::seeded()`. Transient UI state (focus, inline edits, open dialogs, editor state) is not persisted.
 - Actions flow through `UiAction` collected during immediate-mode rendering, applied after rendering via `KardApp::apply_action` (keeps borrows simple). Follow this pattern when adding interactions.
 - Text input uses explicit `Id`s via `ui.make_persistent_id(...)`.
 
