@@ -26,17 +26,26 @@ cargo build --release --offline   # release binary at target/release/kard
 ## Repository layout
 
 - `src/main.rs`
-  - App state (`KardApp`), lists/cards/archive/focus/actions, and all board/header/footer/list/card rendering.
-  - Archive actions and full-window Archive view (`show_archive_modal`, `render_archived_card`) with restore and permanent delete.
-  - List/card creation, editing, deletion, moving, drag-and-drop, keyboard shortcuts, context menus, inline title editing, and inline new-card creation.
-  - Modal dialogs for creating/editing lists and cards, color picker, and card title/description form.
-  - `main()` creates the native window (`Kard — Lists & Cards`, app id `kard`, embedded/window app icon). On Linux, `KardApp::new` also writes `~/.local/share/kard/kard.png` plus a `kard.desktop` entry (and hicolor icon copy) so Wayland/X11 panels and launchers can resolve the running app icon by app id `kard`.
-- `src/markdown.rs`
+  - Module declarations and `main()` (native window `Kard — Lists & Cards`, app id `kard`, embedded/window app icon).
+- `src/model.rs` — `PaletteColor`, list/card/archive/persistence models, focus, dialog/action enums, `normalize_title`.
+- `src/app.rs` — `KardApp` state, persistence load/save, seed data, focus lookup, `Drop` save.
+- `src/actions.rs` — `UiAction` dispatch, card/list deletion, moving, inline title commits, dialog saves.
+- `src/archive.rs` — archive actions and full-window Archive view (`show_archive_modal`, `render_archived_card`) with restore and permanent delete.
+- `src/input.rs` — keyboard navigation and editor-opening helpers.
+- `src/runtime.rs` — `eframe::App` implementation and global style overrides.
+- `src/board.rs`, `src/board_chrome.rs` — board layout, drag-and-drop, header/footer/empty state painting.
+- `src/list.rs`, `src/card.rs` — list contents, inline new card, card rendering, context menus, drag ghost.
+- `src/dialogs.rs`, `src/dialog_form.rs` — create/edit list and card modals, color picker, title/description form.
+- `src/widgets.rs` — pill/coral/soft-add/icon buttons.
+- `src/desktop.rs` — Linux desktop entry and icon installation (`kard.png`, `kard.desktop`, hicolor icon copy) so Wayland/X11 panels resolve the app icon by app id `kard`.
+- `src/storage.rs` — data paths, atomic writes, JSON load/save with backup recovery.
+- `src/tests.rs` — app/action/persistence/archive unit tests.
+- `src/markdown.rs` + `src/markdown/{render,parser,paste,image}.rs`
   - Markdown card description editor (`MarkdownEditorState`) with source `TextEdit` and rendered preview.
   - Markdown renderer (headings, bold/italic/code, lists, quotes, code blocks, clickable links, rendered images).
   - Clipboard image paste/drop support (`arboard`, PNG data URIs), image texture cache/loading.
   - Tests for Markdown parsing, image paste detection, and preview rendering.
-- `src/theme.rs`
+- `src/theme.rs` + `src/theme/{icons,icon_image}.rs`
   - Design palette constants, embedded Inter font installer, global light theme style.
   - Hand-painted icon helpers (`paint_check`, `paint_plus`, `paint_pencil`, `paint_trash`, etc.) and procedural app icon (`app_icon()` for the window and `app_icon_png()` for Linux desktop integration).
   - Adapted from the sibling `/home/romario/Projects/todo` project; some helpers are unused and covered by `#![allow(dead_code)]`.
@@ -82,7 +91,7 @@ The app follows the warm, calm style of the sibling `todo` app:
 
 ## Markdown editor
 
-Implemented without external Markdown/editor crates in `src/markdown.rs`:
+Implemented without external Markdown/editor crates in `src/markdown.rs` and `src/markdown/`.
 
 - Card descriptions are stored as Markdown `String`s.
 - `markdown_editor` renders a multiline Markdown source `TextEdit` (explicit id `card_description_markdown`) with a live rendered preview below when non-empty.
@@ -116,9 +125,13 @@ Implemented without external Markdown/editor crates in `src/markdown.rs`:
 
 - Run `cargo test --offline` before committing.
 - Existing tests cover keyboard navigation, Enter-to-edit, inline card creation, moving/deleting/editing actions, card color updates, Markdown image extraction, inline link ranges, image paste detection, base64 handling, Markdown editor preview rendering, persistence round-trips/backup recovery, and archive round-trip/restore.
-- When changing model/action logic, add or update unit tests in the same file (`#[cfg(test)] mod tests`) rather than relying only on manual UI checks.
+- When changing model/action logic, add or update unit tests (in `src/tests.rs` or a module's `#[cfg(test)] mod tests`) rather than relying only on manual UI checks.
 
 ## Git
 
 - Git repository initialized on branch `main`; `target/` is ignored.
 - Commit each coherent change with a concise message.
+
+## Code policies
+
+- Keep files smaller than 400 lines
