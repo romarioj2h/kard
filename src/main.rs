@@ -2320,6 +2320,12 @@ fn show_dialog(ctx: &Context, dialog: &mut Dialog) -> DialogResult {
     let mut result = DialogResult::Keep;
     let edit_mode = matches!(dialog, Dialog::EditCard { .. } | Dialog::EditList { .. });
     let is_card_dialog = matches!(dialog, Dialog::NewCard { .. } | Dialog::EditCard { .. });
+    let save_label = match dialog {
+        Dialog::NewList { .. } => "Create list",
+        Dialog::EditList { .. } => "Save changes",
+        Dialog::NewCard { .. } => "Create card",
+        Dialog::EditCard { .. } => "Save changes",
+    };
     let viewport = ctx.content_rect();
     let modal_id = Id::new("item_dialog");
 
@@ -2335,13 +2341,29 @@ fn show_dialog(ctx: &Context, dialog: &mut Dialog) -> DialogResult {
                     Layout::top_down(Align::Min),
                     |ui| {
                         ui.set_width(content_width);
+                        let footer_height = 88.0;
+                        let body_height = (content_height - footer_height).max(120.0);
                         ScrollArea::vertical()
-                            .max_height(content_height)
+                            .id_salt("dialog_scroll_body")
+                            .max_height(body_height)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                show_dialog_content(ui, dialog, &mut result, edit_mode);
+                                show_dialog_content(ui, dialog);
+                                ui.add_space(12.0);
                             });
+                        ui.add_space(6.0);
+                        let (line_rect, _) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                        ui.painter().line_segment(
+                            [
+                                pos2(line_rect.left(), line_rect.center().y),
+                                pos2(line_rect.right(), line_rect.center().y),
+                            ],
+                            Stroke::new(1.0, HAIRLINE),
+                        );
+                        ui.add_space(6.0);
+                        show_dialog_footer(ui, &mut result, save_label, edit_mode);
                     },
                 );
             })
@@ -2367,7 +2389,9 @@ fn show_dialog(ctx: &Context, dialog: &mut Dialog) -> DialogResult {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        show_dialog_content(ui, dialog, &mut result, edit_mode);
+                        show_dialog_content(ui, dialog);
+                        ui.add_space(20.0);
+                        show_dialog_footer(ui, &mut result, save_label, edit_mode);
                     });
             })
     };
@@ -2387,12 +2411,7 @@ fn show_dialog(ctx: &Context, dialog: &mut Dialog) -> DialogResult {
     result
 }
 
-fn show_dialog_content(
-    ui: &mut Ui,
-    dialog: &mut Dialog,
-    result: &mut DialogResult,
-    edit_mode: bool,
-) {
+fn show_dialog_content(ui: &mut Ui, dialog: &mut Dialog) {
     match dialog {
         Dialog::NewList {
             title,
@@ -2420,8 +2439,6 @@ fn show_dialog_content(
             ui.add_space(14.0);
             paint_field_label(ui, &format!("COLOR · {}", color.label().to_uppercase()));
             color_picker(ui, color);
-            ui.add_space(20.0);
-            dialog_buttons(ui, result, "Create list");
         }
         Dialog::EditList {
             title,
@@ -2450,8 +2467,6 @@ fn show_dialog_content(
             ui.add_space(14.0);
             paint_field_label(ui, &format!("COLOR · {}", color.label().to_uppercase()));
             color_picker(ui, color);
-            ui.add_space(20.0);
-            dialog_buttons(ui, result, "Save changes");
         }
         Dialog::NewCard {
             title,
@@ -2463,8 +2478,6 @@ fn show_dialog_content(
         } => {
             dialog_heading(ui, "NEW CARD", "Create a card");
             card_form(ui, title, description, editor, color, focus_title);
-            ui.add_space(20.0);
-            dialog_buttons(ui, result, "Create card");
         }
         Dialog::EditCard {
             title,
@@ -2476,11 +2489,12 @@ fn show_dialog_content(
         } => {
             dialog_heading(ui, "CARD", "Edit card");
             card_form(ui, title, description, editor, color, focus_title);
-            ui.add_space(20.0);
-            dialog_buttons(ui, result, "Save changes");
         }
     }
+}
 
+fn show_dialog_footer(ui: &mut Ui, result: &mut DialogResult, save_label: &str, edit_mode: bool) {
+    dialog_buttons(ui, result, save_label);
     if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter)) {
         *result = DialogResult::Save;
     }
