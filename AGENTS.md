@@ -13,11 +13,13 @@ Core requirements are tracked in `PROJECT.md`; user-facing docs are in `README.m
 ```bash
 cargo run                 # launch the app
 cargo build --offline     # debug binary at target/debug/kard
-cargo test --offline      # run unit tests (8 currently)
+cargo test --offline      # run unit tests
 cargo build --release --offline   # release binary at target/release/kard
 ```
 
 - Offline builds work because dependencies are cached. Keep `Cargo.lock` committed.
+- After changes, update the app version in `Cargo.toml` accordingly (patch for fixes/docs, minor for features).
+- After finishing a task, always rebuild the release binary with `cargo build --release --offline`.
 - `eframe 0.35.0` is pinned intentionally: newer `eframe` versions require Rust 1.95+, while this environment uses Rust 1.94.x.
 - The package/binary name is `kard` (directory name may still be `trello`).
 
