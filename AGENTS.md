@@ -82,14 +82,14 @@ The app follows the warm, calm style of the sibling `todo` app:
 Implemented without external editor crates in `src/rich_text.rs`:
 
 - `RichDoc` stores arbitrary plain `text`, inline style ranges (`bold`, `italic`, `code`), block kinds per line (`Paragraph`, `Heading1`, `Heading2`, `Bullet`, `Numbered`, `Quote`), inline link ranges, and attached images.
-- Editing uses a single multiline `TextEdit` with a custom `layouter` that builds a `LayoutJob` from styles/blocks/links. Gutter markers (bullets/numbers/quotes) are painted from `TextEditOutput.galley` rows.
+- The description editor is a custom canvas widget (not `TextEdit`): every frame it builds a `LayoutJob`/`Galley` directly from `RichDoc`, paints selection, caret, placeholder, and gutter markers (bullets/numbers/quotes), and handles input itself. Keyboard support includes typing, Enter/Backspace/Delete, arrows, Home/End, Shift selection, Ctrl/Cmd word movement, Ctrl/Cmd+A, copy/cut/paste, and undo/redo (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y). Mouse supports click placement, drag selection, and double-click word selection.
 - Toolbar buttons: Bold, Italic, inline code, H1, H2, Bulleted list, Numbered list, Quote, Link, Image. Active states reflect current selection/line.
 - Inline style toggles operate on selected text; with a collapsed cursor they toggle the current word, or set a pending style for the next inserted characters.
 - Text edits update style ranges, block kinds (newlines split/merge lines), and link ranges through a character-level prefix/suffix diff in `RichDoc::handle_text_change`.
 - Links: inline panel with text + URL; supports apply/edit/remove, auto-prefixes `https://` when no scheme, renders blue underlined in the editor, follows text edits, and opens in the browser when clicked (hand cursor on hover). Pressing Enter at the end of a link ends the link on the new line.
 - Images: inline panel with source + optional alt text; supported sources: local paths (`~/...`, `/...`, `file://...`), `data:image/...;base64,...`, and `http(s)` URLs (downloaded via `curl`). Decoded with the `image` crate (`png`, `jpeg`, `bmp` features) and cached as `TextureHandle`s in `RichEditorState`. Preview gallery below the editor with Remove buttons.
 - Image paste/drop: `KardApp::raw_input_hook` calls `rich_text::handle_paste_input`, which consumes clipboard images via `arboard` (stored as PNG data URIs), image paths/`file://` URIs/data URIs in clipboard text, clipboard file lists, and dropped image files. It also handles image-only Ctrl/Cmd+V (where egui-winit emits no `Event::Paste`) by watching the V key-release while the editor is focused. The Image panel also has a `Paste clipboard` button.
-- Dialog hint copy: "Select text and use the toolbar to format it." No Markdown syntax/UI remains.
+- Dialog hint copy: "Select text and use the toolbar to format it  ·  Ctrl+V pastes images". No Markdown syntax/UI remains.
 
 ## Data model / state notes
 
@@ -112,7 +112,7 @@ Implemented without external editor crates in `src/rich_text.rs`:
 ## Testing conventions
 
 - Run `cargo test --offline` before committing.
-- Existing tests cover keyboard navigation, Enter-to-edit, inline card creation, moving/deleting/editing actions, card color updates, and rich text style/block/link edits.
+- Existing tests cover keyboard navigation, Enter-to-edit, inline card creation, moving/deleting/editing actions, card color updates, rich text style/block/link edits, text insertion/deletion, undo/redo, boundary helpers, image paste detection, and editor rendering.
 - When changing model/action logic, add or update unit tests in the same file (`#[cfg(test)] mod tests`) rather than relying only on manual UI checks.
 
 ## Git

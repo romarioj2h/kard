@@ -10,12 +10,11 @@ use std::sync::Arc;
 
 use eframe::egui::{
     self, Align2, Color32, ColorImage, CursorIcon, Event, FontFamily, FontId, Frame, Id, Image,
-    Key, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, TextureHandle,
+    Key, Margin, Painter, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, TextureHandle,
     TextureOptions, Ui, Vec2,
     load::SizedTexture,
     pos2,
-    text::{CCursor, CCursorRange, Galley, LayoutJob, TextFormat},
-    widgets::text_edit::TextEditOutput,
+    text::{CCursor, Galley, LayoutJob, TextFormat},
 };
 use image::ImageEncoder as _;
 
@@ -167,10 +166,44 @@ enum CachedImage {
     Error(String),
 }
 
+#[derive(Clone)]
+struct DocSnapshot {
+    text: String,
+    styles: Vec<StyleRange>,
+    blocks: Vec<BlockKind>,
+    links: Vec<LinkRange>,
+    cursor: usize,
+    anchor: usize,
+}
+
+impl DocSnapshot {
+    fn capture(doc: &RichDoc, state: &RichEditorState) -> Self {
+        Self {
+            text: doc.text.clone(),
+            styles: doc.styles.clone(),
+            blocks: doc.blocks.clone(),
+            links: doc.links.clone(),
+            cursor: state.cursor,
+            anchor: state.anchor,
+        }
+    }
+
+    fn restore(self, doc: &mut RichDoc, state: &mut RichEditorState) {
+        doc.text = self.text;
+        doc.styles = self.styles;
+        doc.blocks = self.blocks;
+        doc.links = self.links;
+        doc.ensure_blocks();
+        state.set_selection(self.anchor, self.cursor);
+        state.clear_pending();
+    }
+}
+
 #[derive(Default)]
 pub struct RichEditorState {
-    selection: Option<(usize, usize)>,
-    active_line: usize,
+    cursor: usize,
+    anchor: usize,
+    desired_x: Option<f32>,
     focus_editor: bool,
     pending_style: Option<InlineStyle>,
     pending_pos: Option<usize>,
@@ -179,6 +212,79 @@ pub struct RichEditorState {
     image_cache: HashMap<String, CachedImage>,
     editor_focused: bool,
     paste_consumed: bool,
+    dragging: bool,
+    undo_stack: Vec<DocSnapshot>,
+    redo_stack: Vec<DocSnapshot>,
+}
+
+impl RichEditorState {
+    fn selection_bounds(&self) -> (usize, usize) {
+        (self.anchor.min(self.cursor), self.anchor.max(self.cursor))
+    }
+
+    fn has_selection(&self) -> bool {
+        self.anchor != self.cursor
+    }
+
+    fn set_cursor(&mut self, cursor: usize) {
+        self.cursor = cursor;
+        self.anchor = cursor;
+        self.desired_x = None;
+    }
+
+    fn set_selection(&mut self, anchor: usize, cursor: usize) {
+        self.anchor = anchor;
+        self.cursor = cursor;
+        self.desired_x = None;
+    }
+
+    fn clear_pending(&mut self) {
+        self.pending_style = None;
+        self.pending_pos = None;
+    }
+
+    fn clamp(&mut self, len: usize) {
+        self.cursor = self.cursor.min(len);
+        self.anchor = self.anchor.min(len);
+        if self.pending_pos.is_some_and(|pos| pos > len) {
+            self.clear_pending();
+        }
+    }
+}
+
+fn record_undo(doc: &RichDoc, state: &mut RichEditorState) {
+    state.undo_stack.push(DocSnapshot::capture(doc, state));
+    if state.undo_stack.len() > 200 {
+        state.undo_stack.remove(0);
+    }
+    state.redo_stack.clear();
+}
+
+fn push_undo_snapshot(snapshot: DocSnapshot, state: &mut RichEditorState) {
+    state.undo_stack.push(snapshot);
+    if state.undo_stack.len() > 200 {
+        state.undo_stack.remove(0);
+    }
+    state.redo_stack.clear();
+}
+
+fn undo_redo(doc: &mut RichDoc, state: &mut RichEditorState, redo: bool) -> bool {
+    let snapshot = if redo {
+        state.redo_stack.pop()
+    } else {
+        state.undo_stack.pop()
+    };
+    let Some(snapshot) = snapshot else {
+        return false;
+    };
+    let current = DocSnapshot::capture(doc, state);
+    if redo {
+        state.undo_stack.push(current);
+    } else {
+        state.redo_stack.push(current);
+    }
+    snapshot.restore(doc, state);
+    true
 }
 
 impl RichDoc {
@@ -892,7 +998,7 @@ fn word_range_at(text: &str, cursor: usize) -> Option<(usize, usize)> {
 
 fn selection_all_has(doc: &RichDoc, state: &RichEditorState, attr: InlineAttr) -> bool {
     let text_len = doc.text.chars().count();
-    let (start, end) = state.selection.unwrap_or((0, 0));
+    let (start, end) = state.selection_bounds();
     let (start, end) = (start.min(text_len), end.min(text_len));
     if end > start {
         return (start..end).all(|i| style_at(&doc.styles, i).get(attr));
@@ -909,10 +1015,11 @@ fn selection_all_has(doc: &RichDoc, state: &RichEditorState, attr: InlineAttr) -
 
 fn toggle_inline(doc: &mut RichDoc, state: &mut RichEditorState, attr: InlineAttr) {
     let text_len = doc.text.chars().count();
-    let (start, end) = state.selection.unwrap_or((0, 0));
+    let (start, end) = state.selection_bounds();
     let (start, end) = (start.min(text_len), end.min(text_len));
     if end > start {
         let active = (start..end).all(|i| style_at(&doc.styles, i).get(attr));
+        record_undo(doc, state);
         apply_style_range(&mut doc.styles, start, end, attr, !active);
         state.focus_editor = true;
         return;
@@ -920,6 +1027,7 @@ fn toggle_inline(doc: &mut RichDoc, state: &mut RichEditorState, attr: InlineAtt
     let cursor = start;
     if let Some((ws, we)) = word_range_at(&doc.text, cursor) {
         let active = (ws..we).all(|i| style_at(&doc.styles, i).get(attr));
+        record_undo(doc, state);
         apply_style_range(&mut doc.styles, ws, we, attr, !active);
         state.focus_editor = true;
         return;
@@ -942,7 +1050,7 @@ fn toggle_inline(doc: &mut RichDoc, state: &mut RichEditorState, attr: InlineAtt
 fn active_line_kind(doc: &mut RichDoc, state: &RichEditorState) -> BlockKind {
     doc.ensure_blocks();
     let text_len = doc.text.chars().count();
-    let cursor = state.selection.map(|(s, _)| s.min(text_len)).unwrap_or(0);
+    let cursor = state.cursor.min(text_len);
     let line = line_index_at_char(&doc.text, cursor);
     doc.blocks
         .get(line)
@@ -953,7 +1061,7 @@ fn active_line_kind(doc: &mut RichDoc, state: &RichEditorState) -> BlockKind {
 fn toggle_block(doc: &mut RichDoc, state: &mut RichEditorState, kind: BlockKind) {
     doc.ensure_blocks();
     let text_len = doc.text.chars().count();
-    let (start, end) = state.selection.unwrap_or((0, 0));
+    let (start, end) = state.selection_bounds();
     let start = start.min(text_len);
     let end = end.min(text_len);
     let start_line = line_index_at_char(&doc.text, start).min(doc.blocks.len().saturating_sub(1));
@@ -970,6 +1078,7 @@ fn toggle_block(doc: &mut RichDoc, state: &mut RichEditorState, kind: BlockKind)
     } else {
         kind
     };
+    record_undo(doc, state);
     for line in start_line..=end_line {
         if let Some(slot) = doc.blocks.get_mut(line) {
             *slot = new_kind;
@@ -1124,6 +1233,7 @@ pub fn rich_text_editor(ui: &mut Ui, doc: &mut RichDoc, state: &mut RichEditorSt
             LinkPanelAction::Remove => {
                 if let Some(draft) = state.link_draft.take() {
                     remove_link_range(doc, state, draft.start, draft.end);
+                    state.focus_editor = true;
                 }
             }
             LinkPanelAction::Cancel => {
@@ -1157,6 +1267,7 @@ pub fn rich_text_editor(ui: &mut Ui, doc: &mut RichDoc, state: &mut RichEditorSt
                                 alt: draft.alt.trim().to_owned(),
                             });
                             state.image_draft = None;
+                            state.focus_editor = true;
                         }
                         CachedImage::Error(message) => {
                             draft.error = Some(message);
@@ -1176,6 +1287,7 @@ pub fn rich_text_editor(ui: &mut Ui, doc: &mut RichDoc, state: &mut RichEditorSt
                     Ok(Some(source)) => {
                         doc.images.push(RichImage { source, alt });
                         state.image_draft = None;
+                        state.focus_editor = true;
                     }
                     Ok(None) => {
                         draft.error = Some("Clipboard does not contain an image".to_owned());
@@ -1189,130 +1301,14 @@ pub fn rich_text_editor(ui: &mut Ui, doc: &mut RichDoc, state: &mut RichEditorSt
             }
             ImagePanelAction::Cancel => {
                 state.image_draft = None;
+                state.focus_editor = true;
             }
             ImagePanelAction::None => {}
         }
     }
 
     ui.add_space(8.0);
-
-    let old_text = doc.text.clone();
-    let styles_snapshot = doc.styles.clone();
-    let blocks_snapshot = doc.blocks.clone();
-    let links_snapshot = doc.links.clone();
-    let mut layouter = move |ui: &Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
-        build_rich_galley(
-            ui,
-            buf.as_str(),
-            &styles_snapshot,
-            &blocks_snapshot,
-            &links_snapshot,
-            wrap_width,
-        )
-    };
-
-    let editor_id = ui.make_persistent_id("rich_description_editor");
-    let frame = Frame::new()
-        .fill(Color32::from_rgb(0xFB, 0xF9, 0xF6))
-        .stroke(Stroke::new(1.0, BORDER_STRONG))
-        .corner_radius(12)
-        .inner_margin(Margin {
-            left: 32,
-            right: 12,
-            top: 10,
-            bottom: 10,
-        });
-
-    let refocusing = state.focus_editor;
-    let inner = frame.show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        TextEdit::multiline(&mut doc.text)
-            .id(editor_id)
-            .frame(Frame::NONE)
-            .hint_text("Write a description…")
-            .desired_width(f32::INFINITY)
-            .desired_rows(7)
-            .margin(Margin::ZERO)
-            .layouter(&mut layouter)
-            .show(ui)
-    });
-
-    let frame_rect = inner.response.rect;
-    let output = inner.inner;
-
-    let changed = doc.text != old_text;
-    if changed {
-        doc.handle_text_change(&old_text, state);
-    }
-
-    if state.focus_editor {
-        output.response.request_focus();
-        if let Some((start, end)) = state.selection {
-            let char_len = doc.text.chars().count();
-            let start = start.min(char_len);
-            let end = end.min(char_len);
-            let mut restored = output.state.clone();
-            restored.cursor.set_char_range(Some(CCursorRange::two(
-                CCursor::new(start),
-                CCursor::new(end),
-            )));
-            restored.store(ui.ctx(), output.response.id);
-        }
-        state.focus_editor = false;
-    }
-
-    let prev_selection = state.selection;
-    if let Some(cursor_range) = output.cursor_range {
-        let range = cursor_range.as_sorted_char_range();
-        let char_len = doc.text.chars().count();
-        let start = range.start.0.min(char_len);
-        let end = range.end.0.min(char_len);
-        let next = (start, end);
-        if !changed && prev_selection != Some(next) {
-            state.pending_style = None;
-            state.pending_pos = None;
-        }
-        state.selection = Some(next);
-        state.active_line = line_index_at_char(&doc.text, start);
-    } else if refocusing {
-        state.focus_editor = false;
-    }
-
-    let editor_has_focus = output.response.has_focus();
-    state.editor_focused = editor_has_focus;
-    if !editor_has_focus {
-        state.paste_consumed = false;
-    }
-
-    if editor_has_focus {
-        ui.painter().rect_stroke(
-            frame_rect.expand(3.0),
-            15.0,
-            Stroke::new(3.0, alpha(ACCENT, 26)),
-            StrokeKind::Outside,
-        );
-        ui.painter().rect_stroke(
-            frame_rect,
-            12.0,
-            Stroke::new(1.5, ACCENT),
-            StrokeKind::Inside,
-        );
-    }
-
-    if let Some(pointer) = ui.ctx().input(|i| i.pointer.hover_pos()) {
-        if frame_rect.contains(pointer) {
-            if let Some(url) =
-                link_url_at_pointer(&output.galley, output.galley_pos, &doc.links, pointer)
-            {
-                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                if output.response.clicked_by(egui::PointerButton::Primary) {
-                    open_link_url(ui.ctx(), &url);
-                }
-            }
-        }
-    }
-
-    paint_gutter(ui, &doc.blocks, &output, frame_rect);
+    rich_editor_canvas(ui, doc, state);
 
     if !doc.images.is_empty() {
         ui.add_space(10.0);
@@ -1371,6 +1367,503 @@ pub fn rich_text_editor(ui: &mut Ui, doc: &mut RichDoc, state: &mut RichEditorSt
             if idx < doc.images.len() {
                 doc.images.remove(idx);
             }
+        }
+    }
+}
+
+fn rich_editor_canvas(ui: &mut Ui, doc: &mut RichDoc, state: &mut RichEditorState) {
+    let editor_id = ui.make_persistent_id("rich_description_editor");
+    if state.focus_editor {
+        ui.memory_mut(|mem| mem.request_focus(editor_id));
+        state.focus_editor = false;
+    }
+
+    doc.ensure_blocks();
+    let char_len = doc.text.chars().count();
+    state.clamp(char_len);
+
+    let available_width = ui.available_width();
+    let left_pad = 32.0;
+    let right_pad = 12.0;
+    let top_pad = 10.0;
+    let bottom_pad = 10.0;
+    let wrap_width = (available_width - left_pad - right_pad).max(80.0);
+
+    let mut galley = build_rich_galley(
+        ui,
+        &doc.text,
+        &doc.styles,
+        &doc.blocks,
+        &doc.links,
+        wrap_width,
+    );
+    let row_height = ui.fonts_mut(|fonts| fonts.row_height(&regular(14.0)));
+    let min_text_height = row_height * 7.0;
+    let widget_height = galley.size().y.max(min_text_height) + top_pad + bottom_pad;
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(available_width, widget_height),
+        Sense::click_and_drag(),
+    );
+    let galley_pos = pos2(rect.left() + left_pad, rect.top() + top_pad);
+
+    let mut has_focus = ui.memory(|mem| mem.has_focus(editor_id));
+    let mut doc_changed = false;
+
+    let pointer_pos = ui.input(|i| i.pointer.interact_pos());
+    let primary_pressed = ui.input(|i| i.pointer.primary_pressed());
+    let primary_down = ui.input(|i| i.pointer.primary_down());
+    let primary_released = ui.input(|i| i.pointer.primary_released());
+    let shift_held = ui.input(|i| i.modifiers.shift);
+    let primary_clicked = response.clicked_by(egui::PointerButton::Primary);
+
+    if primary_pressed {
+        if let Some(pos) = pointer_pos {
+            if rect.contains(pos) {
+                ui.memory_mut(|mem| mem.request_focus(editor_id));
+                has_focus = true;
+                let idx = cursor_index_from_pos(&galley, galley_pos, pos, char_len);
+                state.dragging = true;
+                state.desired_x = None;
+                if shift_held {
+                    state.cursor = idx;
+                } else {
+                    state.set_cursor(idx);
+                }
+                state.clear_pending();
+            } else {
+                state.dragging = false;
+            }
+        }
+    } else if primary_down && state.dragging {
+        if let Some(pos) = pointer_pos {
+            let idx = cursor_index_from_pos(&galley, galley_pos, pos, char_len);
+            state.cursor = idx;
+            state.desired_x = None;
+        }
+    }
+    if primary_released {
+        state.dragging = false;
+    }
+
+    if response.double_clicked_by(egui::PointerButton::Primary) && has_focus {
+        if let Some(pos) = pointer_pos {
+            let idx = cursor_index_from_pos(&galley, galley_pos, pos, char_len);
+            if let Some((start, end)) = word_range_at(&doc.text, idx) {
+                state.set_selection(start, end);
+            }
+        }
+    }
+
+    if has_focus {
+        let events = ui.input(|i| i.events.clone());
+        for event in events {
+            match event {
+                Event::Text(text) => {
+                    if insert_text(doc, state, &text) {
+                        doc_changed = true;
+                    }
+                }
+                Event::Paste(text) => {
+                    if insert_text(doc, state, &text) {
+                        doc_changed = true;
+                    }
+                }
+                Event::Copy => {
+                    copy_selection(ui, doc, state, false);
+                }
+                Event::Cut => {
+                    if copy_selection(ui, doc, state, true) {
+                        doc_changed = true;
+                    }
+                }
+                Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => {
+                    if handle_editor_key(doc, state, &galley, key, modifiers) {
+                        doc_changed = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if doc_changed {
+        doc.ensure_blocks();
+        let new_char_len = doc.text.chars().count();
+        state.clamp(new_char_len);
+        galley = build_rich_galley(
+            ui,
+            &doc.text,
+            &doc.styles,
+            &doc.blocks,
+            &doc.links,
+            wrap_width,
+        );
+        let new_height = galley.size().y.max(min_text_height) + top_pad + bottom_pad;
+        if (new_height - widget_height).abs() > 0.5 {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    let char_len = doc.text.chars().count();
+    state.clamp(char_len);
+
+    let hovered_link = ui.input(|i| i.pointer.hover_pos()).and_then(|pos| {
+        if rect.contains(pos) {
+            link_url_at_pointer(&galley, galley_pos, &doc.links, pos)
+        } else {
+            None
+        }
+    });
+    if let Some(url) = hovered_link {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        if primary_clicked {
+            open_link_url(ui.ctx(), &url);
+        }
+    } else if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::Text);
+    }
+
+    let painter = ui.painter_at(rect);
+    let fill = Color32::from_rgb(0xFB, 0xF9, 0xF6);
+    let border = if has_focus {
+        Stroke::new(1.5, ACCENT)
+    } else {
+        Stroke::new(1.0, BORDER_STRONG)
+    };
+    if has_focus {
+        ui.painter().rect_stroke(
+            rect.expand(3.0),
+            15.0,
+            Stroke::new(3.0, alpha(ACCENT, 26)),
+            StrokeKind::Outside,
+        );
+    }
+    painter.rect(rect, 12.0, fill, border, StrokeKind::Inside);
+
+    let (sel_start, sel_end) = state.selection_bounds();
+    if sel_end > sel_start {
+        paint_selection(
+            &painter,
+            &galley,
+            galley_pos,
+            sel_start.min(char_len),
+            sel_end.min(char_len),
+            ui.visuals().selection.bg_fill,
+        );
+    }
+
+    paint_gutter(&painter, &doc.blocks, &galley, galley_pos, rect);
+    if doc.text.is_empty() {
+        painter.text(
+            galley_pos,
+            Align2::LEFT_TOP,
+            "Write a description…",
+            regular(14.0),
+            FAINT,
+        );
+    }
+    painter.galley(galley_pos, galley.clone(), INK);
+
+    if has_focus {
+        let caret_rect = if doc.text.is_empty() {
+            Rect::from_min_size(galley_pos, Vec2::new(1.0, row_height))
+        } else {
+            let local = galley.pos_from_cursor(CCursor::new(state.cursor.min(char_len)));
+            Rect::from_min_max(
+                pos2(galley_pos.x + local.min.x, galley_pos.y + local.min.y),
+                pos2(galley_pos.x + local.max.x, galley_pos.y + local.max.y),
+            )
+        };
+        let caret = Rect::from_min_max(
+            pos2(caret_rect.left() - 0.75, caret_rect.top() + 1.0),
+            pos2(caret_rect.left() + 0.75, caret_rect.bottom() - 1.0),
+        );
+        painter.rect_filled(caret, 1.0, INK);
+    }
+
+    state.editor_focused = has_focus;
+    if !has_focus {
+        state.paste_consumed = false;
+        state.dragging = false;
+    }
+}
+
+fn cursor_index_from_pos(galley: &Galley, galley_pos: Pos2, pos: Pos2, char_len: usize) -> usize {
+    let local = Vec2::new(pos.x - galley_pos.x, pos.y - galley_pos.y);
+    galley.cursor_from_pos(local).index.0.min(char_len)
+}
+
+fn insert_text(doc: &mut RichDoc, state: &mut RichEditorState, text: &str) -> bool {
+    if text.is_empty() {
+        return false;
+    }
+    let normalized = if text.contains('\r') {
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        text.to_owned()
+    };
+    let len = doc.text.chars().count();
+    state.clamp(len);
+    let (start, end) = state.selection_bounds();
+    let start = start.min(len);
+    let end = end.min(len).max(start);
+    record_undo(doc, state);
+    replace_char_range(doc, start, end, &normalized, state);
+    let cursor = start + normalized.chars().count();
+    state.set_cursor(cursor);
+    true
+}
+
+fn delete_range(doc: &mut RichDoc, state: &mut RichEditorState, start: usize, end: usize) -> bool {
+    let len = doc.text.chars().count();
+    let start = start.min(len);
+    let end = end.min(len).max(start);
+    if end <= start {
+        return false;
+    }
+    record_undo(doc, state);
+    replace_char_range(doc, start, end, "", state);
+    state.set_cursor(start);
+    true
+}
+
+fn copy_selection(ui: &Ui, doc: &mut RichDoc, state: &mut RichEditorState, cut: bool) -> bool {
+    let len = doc.text.chars().count();
+    state.clamp(len);
+    let (start, end) = state.selection_bounds();
+    if end <= start {
+        return false;
+    }
+    ui.ctx().copy_text(slice_chars(&doc.text, start..end));
+    if cut {
+        delete_range(doc, state, start, end)
+    } else {
+        false
+    }
+}
+
+fn handle_editor_key(
+    doc: &mut RichDoc,
+    state: &mut RichEditorState,
+    galley: &Galley,
+    key: Key,
+    modifiers: egui::Modifiers,
+) -> bool {
+    let len = doc.text.chars().count();
+    state.clamp(len);
+    let command = modifiers.command;
+    match key {
+        Key::Escape => false,
+        Key::Enter => {
+            if command {
+                return false;
+            }
+            insert_text(doc, state, "\n")
+        }
+        Key::Backspace => {
+            if state.has_selection() {
+                let (start, end) = state.selection_bounds();
+                return delete_range(doc, state, start, end);
+            }
+            if state.cursor == 0 {
+                return false;
+            }
+            let start = if command {
+                previous_word_boundary(&doc.text, state.cursor)
+            } else {
+                state.cursor - 1
+            };
+            delete_range(doc, state, start, state.cursor)
+        }
+        Key::Delete => {
+            if state.has_selection() {
+                let (start, end) = state.selection_bounds();
+                return delete_range(doc, state, start, end);
+            }
+            if state.cursor >= len {
+                return false;
+            }
+            let end = if command {
+                next_word_boundary(&doc.text, state.cursor)
+            } else {
+                state.cursor + 1
+            };
+            delete_range(doc, state, state.cursor, end)
+        }
+        Key::ArrowLeft => {
+            let target = if command {
+                previous_word_boundary(&doc.text, state.cursor)
+            } else {
+                state.cursor.saturating_sub(1)
+            };
+            if modifiers.shift {
+                state.cursor = target;
+                state.desired_x = None;
+            } else if state.has_selection() {
+                let (start, _) = state.selection_bounds();
+                state.set_cursor(start);
+            } else {
+                state.set_cursor(target);
+            }
+            state.clear_pending();
+            false
+        }
+        Key::ArrowRight => {
+            let target = if command {
+                next_word_boundary(&doc.text, state.cursor)
+            } else {
+                (state.cursor + 1).min(len)
+            };
+            if modifiers.shift {
+                state.cursor = target;
+                state.desired_x = None;
+            } else if state.has_selection() {
+                let (_, end) = state.selection_bounds();
+                state.set_cursor(end);
+            } else {
+                state.set_cursor(target);
+            }
+            state.clear_pending();
+            false
+        }
+        Key::ArrowUp | Key::ArrowDown => {
+            let caret = galley.pos_from_cursor(CCursor::new(state.cursor.min(len)));
+            let x = *state.desired_x.get_or_insert(caret.left());
+            let y = if key == Key::ArrowUp {
+                caret.top() - 1.0
+            } else {
+                caret.bottom() + 1.0
+            };
+            let new_cursor = galley.cursor_from_pos(Vec2::new(x, y)).index.0.min(len);
+            if modifiers.shift {
+                state.cursor = new_cursor;
+                state.desired_x = Some(x);
+            } else {
+                state.set_cursor(new_cursor);
+                state.desired_x = Some(x);
+            }
+            state.clear_pending();
+            false
+        }
+        Key::Home => {
+            let (line_start, _) = line_bounds_at_char(&doc.text, state.cursor);
+            let target = if command { 0 } else { line_start };
+            if modifiers.shift {
+                state.cursor = target;
+                state.desired_x = None;
+            } else {
+                state.set_cursor(target);
+            }
+            state.clear_pending();
+            false
+        }
+        Key::End => {
+            let (_, line_end) = line_bounds_at_char(&doc.text, state.cursor);
+            let target = if command { len } else { line_end };
+            if modifiers.shift {
+                state.cursor = target;
+                state.desired_x = None;
+            } else {
+                state.set_cursor(target);
+            }
+            state.clear_pending();
+            false
+        }
+        Key::A if command => {
+            state.set_selection(0, len);
+            state.clear_pending();
+            false
+        }
+        Key::Z if command => undo_redo(doc, state, modifiers.shift),
+        Key::Y if command => undo_redo(doc, state, true),
+        _ => false,
+    }
+}
+
+fn line_bounds_at_char(text: &str, cursor: usize) -> (usize, usize) {
+    let chars: Vec<char> = text.chars().collect();
+    let len = chars.len();
+    let cursor = cursor.min(len);
+    let start = chars[..cursor]
+        .iter()
+        .rposition(|&c| c == '\n')
+        .map(|pos| pos + 1)
+        .unwrap_or(0);
+    let end = chars[cursor..]
+        .iter()
+        .position(|&c| c == '\n')
+        .map(|pos| cursor + pos)
+        .unwrap_or(len);
+    (start, end)
+}
+
+fn previous_word_boundary(text: &str, cursor: usize) -> usize {
+    let chars: Vec<char> = text.chars().collect();
+    let mut index = cursor.min(chars.len());
+    while index > 0 && chars[index - 1].is_whitespace() {
+        index -= 1;
+    }
+    while index > 0 && is_word_char(chars[index - 1]) {
+        index -= 1;
+    }
+    index
+}
+
+fn next_word_boundary(text: &str, cursor: usize) -> usize {
+    let chars: Vec<char> = text.chars().collect();
+    let len = chars.len();
+    let mut index = cursor.min(len);
+    while index < len && !is_word_char(chars[index]) && !chars[index].is_whitespace() {
+        index += 1;
+    }
+    while index < len && chars[index].is_whitespace() {
+        index += 1;
+    }
+    while index < len && is_word_char(chars[index]) {
+        index += 1;
+    }
+    index
+}
+
+fn paint_selection(
+    painter: &egui::Painter,
+    galley: &Galley,
+    galley_pos: Pos2,
+    start: usize,
+    end: usize,
+    color: Color32,
+) {
+    if end <= start {
+        return;
+    }
+    let mut char_index = 0usize;
+    for placed in &galley.rows {
+        let row_left = galley_pos.x + placed.pos.x;
+        let row_top = galley_pos.y + placed.pos.y;
+        let row_height = placed.row.size.y;
+        for glyph in &placed.row.glyphs {
+            if char_index >= start && char_index < end {
+                let rect = Rect::from_min_size(
+                    pos2(row_left + glyph.pos.x, row_top + 1.0),
+                    Vec2::new(glyph.advance_width, (row_height - 2.0).max(4.0)),
+                );
+                painter.rect_filled(rect, 2.0, color);
+            }
+            char_index += 1;
+            if char_index >= end {
+                break;
+            }
+        }
+        if placed.ends_with_newline {
+            char_index += 1;
+        }
+        if char_index >= end {
+            break;
         }
     }
 }
@@ -1651,7 +2144,7 @@ fn panel_button(ui: &mut Ui, label: &str, primary: bool, enabled: bool) -> bool 
 
 fn selection_link_url(doc: &RichDoc, state: &RichEditorState) -> Option<String> {
     let text_len = doc.text.chars().count();
-    let (start, end) = state.selection.unwrap_or((0, 0));
+    let (start, end) = state.selection_bounds();
     let start = start.min(text_len);
     let end = end.min(text_len);
     if end > start {
@@ -1671,7 +2164,7 @@ fn selection_link_url(doc: &RichDoc, state: &RichEditorState) -> Option<String> 
 
 fn open_link_draft(doc: &mut RichDoc, state: &mut RichEditorState) {
     let text_len = doc.text.chars().count();
-    let (mut start, mut end) = state.selection.unwrap_or((0, 0));
+    let (mut start, mut end) = state.selection_bounds();
     start = start.min(text_len);
     end = end.min(text_len);
 
@@ -1747,6 +2240,7 @@ fn apply_link_draft(doc: &mut RichDoc, state: &mut RichEditorState, draft: &mut 
         };
     }
     let current = slice_chars(&doc.text, start..end);
+    record_undo(doc, state);
     if start == end || text != current {
         replace_char_range(doc, start, end, &text, state);
     }
@@ -1759,7 +2253,8 @@ fn apply_link_draft(doc: &mut RichDoc, state: &mut RichEditorState, draft: &mut 
         url,
     });
     normalize_links(&mut doc.links);
-    state.selection = Some((new_end, new_end));
+    state.set_cursor(new_end);
+    state.clear_pending();
     state.link_draft = None;
     state.focus_editor = true;
     true
@@ -1770,6 +2265,7 @@ fn remove_link_range(doc: &mut RichDoc, state: &mut RichEditorState, start: usiz
     let start = start.min(text_len);
     let end = end.min(text_len).max(start);
     let before = doc.links.len();
+    let snapshot = DocSnapshot::capture(doc, state);
     if end > start {
         doc.links
             .retain(|link| link.end <= start || link.start >= end);
@@ -1778,6 +2274,7 @@ fn remove_link_range(doc: &mut RichDoc, state: &mut RichEditorState, start: usiz
             .retain(|link| !(link.start <= start && start <= link.end));
     }
     if doc.links.len() != before {
+        push_undo_snapshot(snapshot, state);
         state.focus_editor = true;
     }
     state.link_draft = None;
@@ -2093,18 +2590,23 @@ fn rich_text_format(kind: BlockKind, inline: InlineStyle, is_link: bool) -> Text
     }
 }
 
-fn paint_gutter(ui: &Ui, blocks: &[BlockKind], output: &TextEditOutput, frame_rect: Rect) {
-    let painter = ui.painter_at(frame_rect);
+fn paint_gutter(
+    painter: &Painter,
+    blocks: &[BlockKind],
+    galley: &Galley,
+    galley_pos: Pos2,
+    frame_rect: Rect,
+) {
     let mut line_idx = 0usize;
     let mut painted_line = usize::MAX;
 
-    for placed in &output.galley.rows {
+    for placed in &galley.rows {
         if painted_line != line_idx {
             let kind = blocks
                 .get(line_idx)
                 .copied()
                 .unwrap_or(BlockKind::Paragraph);
-            let center_y = output.galley_pos.y + placed.pos.y + placed.row.size.y * 0.5;
+            let center_y = galley_pos.y + placed.pos.y + placed.row.size.y * 0.5;
             match kind {
                 BlockKind::Bullet => {
                     painter.text(
@@ -2126,10 +2628,10 @@ fn paint_gutter(ui: &Ui, blocks: &[BlockKind], output: &TextEditOutput, frame_re
                     );
                 }
                 BlockKind::Quote => {
-                    let y0 = output.galley_pos.y + placed.pos.y + 2.0;
+                    let y0 = galley_pos.y + placed.pos.y + 2.0;
                     let bar = Rect::from_min_size(
                         pos2(frame_rect.left() + 10.0, y0),
-                        Vec2::new(3.0, (placed.row.size.y - 4.0).max(8.0)),
+                        Vec2::new(3.0, (placed.row.size.y - 4.0).max(4.0)),
                     );
                     painter.rect_filled(bar, 1.5, alpha(ACCENT, 170));
                 }
@@ -2161,7 +2663,8 @@ mod tests {
     fn toggling_inline_styles_on_selection() {
         let mut doc = RichDoc::from_plain("hello world");
         let mut state = RichEditorState {
-            selection: Some((0, 5)),
+            anchor: 0,
+            cursor: 5,
             ..Default::default()
         };
         toggle_inline(&mut doc, &mut state, InlineAttr::Bold);
@@ -2208,7 +2711,8 @@ mod tests {
     fn links_follow_text_edits_and_can_be_removed() {
         let mut doc = RichDoc::from_plain("visit the site today");
         let mut state = RichEditorState {
-            selection: Some((6, 10)),
+            anchor: 6,
+            cursor: 10,
             ..Default::default()
         };
         open_link_draft(&mut doc, &mut state);
@@ -2311,10 +2815,125 @@ mod tests {
     }
 
     #[test]
+    fn inserting_text_replaces_selection_and_keeps_styles() {
+        let mut doc = RichDoc::from_plain("hello world");
+        doc.styles.push(StyleRange {
+            start: 0,
+            end: 5,
+            style: InlineStyle {
+                bold: true,
+                ..Default::default()
+            },
+        });
+        let mut state = RichEditorState {
+            anchor: 0,
+            cursor: 5,
+            ..Default::default()
+        };
+        assert!(insert_text(&mut doc, &mut state, "hi"));
+        assert_eq!(doc.text, "hi world");
+        assert_eq!(state.cursor, 2);
+        assert_eq!(state.anchor, 2);
+        assert!(style_at(&doc.styles, 0).bold);
+        assert!(style_at(&doc.styles, 1).bold);
+    }
+
+    #[test]
+    fn deleting_and_undoing_restores_text_and_selection() {
+        let mut doc = RichDoc::from_plain("hello world");
+        let mut state = RichEditorState {
+            anchor: 0,
+            cursor: 5,
+            ..Default::default()
+        };
+        assert!(delete_range(&mut doc, &mut state, 0, 5));
+        assert_eq!(doc.text, " world");
+        assert_eq!(state.cursor, 0);
+
+        assert!(undo_redo(&mut doc, &mut state, false));
+        assert_eq!(doc.text, "hello world");
+        assert_eq!(state.selection_bounds(), (0, 5));
+
+        assert!(undo_redo(&mut doc, &mut state, true));
+        assert_eq!(doc.text, " world");
+    }
+
+    #[test]
+    fn enter_in_bullet_line_continues_the_list() {
+        let mut doc = RichDoc::from_plain("item");
+        doc.blocks = vec![BlockKind::Bullet];
+        let mut state = RichEditorState {
+            anchor: 4,
+            cursor: 4,
+            ..Default::default()
+        };
+        assert!(insert_text(&mut doc, &mut state, "\n"));
+        assert_eq!(doc.text, "item\n");
+        assert_eq!(doc.blocks.len(), 2);
+        assert_eq!(doc.blocks[0], BlockKind::Bullet);
+        assert_eq!(doc.blocks[1], BlockKind::Bullet);
+    }
+
+    #[test]
+    fn line_and_word_boundaries_are_computed() {
+        assert_eq!(line_bounds_at_char("one\ntwo", 4), (4, 7));
+        assert_eq!(line_bounds_at_char("one\ntwo", 3), (0, 3));
+        assert_eq!(line_bounds_at_char("one\ntwo", 7), (4, 7));
+        assert_eq!(previous_word_boundary("hello big world", 15), 10);
+        assert_eq!(previous_word_boundary("hello big world", 9), 6);
+        assert_eq!(next_word_boundary("hello big world", 0), 5);
+        assert_eq!(next_word_boundary("hello big world", 5), 9);
+        assert_eq!(next_word_boundary("hello big world", 9), 15);
+    }
+
+    #[test]
+    fn editor_renders_with_content_and_empty_description() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        crate::theme::install_style(&ctx);
+
+        let mut doc = RichDoc::from_plain("Heading\n\nItem one\nQuoted");
+        doc.blocks = vec![
+            BlockKind::Heading1,
+            BlockKind::Paragraph,
+            BlockKind::Bullet,
+            BlockKind::Quote,
+        ];
+        doc.links.push(LinkRange {
+            start: 9,
+            end: 17,
+            url: "https://example.com".to_owned(),
+        });
+        let mut state = RichEditorState {
+            anchor: 2,
+            cursor: 8,
+            ..Default::default()
+        };
+        let mut input = egui::RawInput::default();
+        input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 480.0)));
+        let _ = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                rich_text_editor(ui, &mut doc, &mut state);
+            });
+        });
+
+        let mut empty = RichDoc::default();
+        let mut empty_state = RichEditorState::default();
+        let mut input = egui::RawInput::default();
+        input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 480.0)));
+        let _ = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                rich_text_editor(ui, &mut empty, &mut empty_state);
+            });
+        });
+    }
+
+    #[test]
     fn block_toggle_applies_to_active_line() {
         let mut doc = RichDoc::from_plain("one\ntwo");
         let mut state = RichEditorState {
-            selection: Some((5, 5)),
+            anchor: 5,
+            cursor: 5,
             ..Default::default()
         };
         toggle_block(&mut doc, &mut state, BlockKind::Bullet);
