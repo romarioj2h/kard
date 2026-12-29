@@ -1,10 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod markdown;
+mod storage;
 mod theme;
 
+use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use eframe::egui::scroll_area::{DragScroll, ScrollSource};
 use eframe::egui::{
@@ -237,6 +239,7 @@ struct KardApp {
     inline_edit: Option<InlineEdit>,
     dialog: Option<Dialog>,
     dirty: bool,
+    persistence_enabled: bool,
 }
 
 impl KardApp {
@@ -244,38 +247,67 @@ impl KardApp {
         install_fonts(&cc.egui_ctx);
         install_style(&cc.egui_ctx);
         configure_style(&cc.egui_ctx);
-        Self::load_persisted().unwrap_or_else(Self::seeded)
+        let mut app = Self::load_persisted().unwrap_or_else(Self::seeded);
+        app.persistence_enabled = true;
+        app
     }
 
     fn load_persisted() -> Option<Self> {
-        Self::load_from_path(&state_file_path())
+        Self::load_from_path(&storage::state_path())
     }
 
     fn load_from_path(path: &Path) -> Option<Self> {
-        let raw = fs::read_to_string(path).ok()?;
-        let persisted: PersistedState = serde_json::from_str(&raw).ok()?;
+        let mut persisted = parse_state_file(path);
+        if persisted.is_none() {
+            let backup_path = storage::backup_path_for(path);
+            if let Some(backup) = parse_state_file(&backup_path) {
+                if let Ok(bytes) = fs::read(&backup_path) {
+                    let _ = storage::atomic_write(path, &bytes);
+                }
+                persisted = Some(backup);
+            }
+        }
+        persisted.map(Self::from_persisted)
+    }
+
+    fn from_persisted(mut persisted: PersistedState) -> Self {
         let mut next_id = persisted.next_id.max(1);
-        for list in &persisted.lists {
+        let mut seen_ids = HashSet::new();
+        for list in &mut persisted.lists {
+            if list.id.0 == 0 || !seen_ids.insert(list.id.0) {
+                list.id = ListId(next_id);
+                next_id = next_id.saturating_add(1);
+                seen_ids.insert(list.id.0);
+            }
             next_id = next_id.max(list.id.0.saturating_add(1));
-            for card in &list.cards {
+            for card in &mut list.cards {
+                if card.id.0 == 0 || !seen_ids.insert(card.id.0) {
+                    card.id = CardId(next_id);
+                    next_id = next_id.saturating_add(1);
+                    seen_ids.insert(card.id.0);
+                }
                 next_id = next_id.max(card.id.0.saturating_add(1));
             }
         }
-        Some(Self {
+        let focus = match persisted.lists.first() {
+            Some(list) => Focus {
+                list: Some(list.id),
+                card: list.cards.first().map(|card| card.id),
+            },
+            None => Focus::default(),
+        };
+        Self {
             lists: persisted.lists,
             next_id,
-            focus: Focus::default(),
+            focus,
             inline_edit: None,
             dialog: None,
             dirty: false,
-        })
+            persistence_enabled: false,
+        }
     }
 
     fn save_to_path(&self, path: &Path) -> Result<(), String> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|err| format!("Could not create data folder: {err}"))?;
-        }
         let persisted = PersistedState {
             version: STATE_VERSION,
             next_id: self.next_id,
@@ -283,18 +315,27 @@ impl KardApp {
         };
         let json = serde_json::to_string_pretty(&persisted)
             .map_err(|err| format!("Could not serialize state: {err}"))?;
-        let temp_path = path.with_extension("json.tmp");
-        fs::write(&temp_path, json).map_err(|err| format!("Could not write state: {err}"))?;
-        if fs::rename(&temp_path, path).is_err() {
-            let _ = fs::remove_file(path);
-            fs::rename(&temp_path, path)
-                .map_err(|err| format!("Could not replace state file: {err}"))?;
+
+        if let Ok(existing) = fs::read_to_string(path) {
+            if serde_json::from_str::<PersistedState>(&existing).is_ok() {
+                let backup_path = storage::backup_path_for(path);
+                if let Err(err) = storage::atomic_write(&backup_path, existing.as_bytes()) {
+                    eprintln!(
+                        "Kard: could not back up state to {}: {err}",
+                        backup_path.display()
+                    );
+                }
+            }
         }
-        Ok(())
+        storage::atomic_write(path, json.as_bytes())
     }
 
     fn save_persisted(&mut self) {
-        let path = state_file_path();
+        if !self.persistence_enabled {
+            self.dirty = false;
+            return;
+        }
+        let path = storage::state_path();
         if let Err(err) = self.save_to_path(&path) {
             eprintln!("Kard: could not save state to {}: {err}", path.display());
         }
@@ -309,6 +350,7 @@ impl KardApp {
             inline_edit: None,
             dialog: None,
             dirty: false,
+            persistence_enabled: false,
         };
 
         let todo = app.seed_list("To Do", PaletteColor::Blue);
@@ -852,29 +894,21 @@ impl KardApp {
     }
 }
 
-fn state_file_path() -> PathBuf {
-    let base = if cfg!(target_os = "windows") {
-        std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
-    } else if cfg!(target_os = "macos") {
-        std::env::var_os("HOME").map(|home| {
-            PathBuf::from(home)
-                .join("Library")
-                .join("Application Support")
-        })
-    } else {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(|home| PathBuf::from(home).join(".local").join("share"))
-            })
-    };
-    base.unwrap_or_else(std::env::temp_dir)
-        .join("kard")
-        .join("state.json")
+impl Drop for KardApp {
+    fn drop(&mut self) {
+        if self.dirty {
+            self.save_persisted();
+        }
+    }
+}
+
+fn parse_state_file(path: &Path) -> Option<PersistedState> {
+    let raw = fs::read_to_string(path).ok()?;
+    let persisted: PersistedState = serde_json::from_str(&raw).ok()?;
+    if persisted.version == 0 || persisted.version > STATE_VERSION {
+        return None;
+    }
+    Some(persisted)
 }
 
 fn normalize_title(input: &str, fallback: &str) -> String {
@@ -2751,5 +2785,40 @@ mod tests {
 
         assert!(KardApp::load_from_path(&path.with_extension("missing")).is_none());
         let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(storage::backup_path_for(&path));
+    }
+
+    #[test]
+    fn state_recovers_from_backup_when_primary_is_corrupt() {
+        let path = std::env::temp_dir().join(format!(
+            "kard-state-backup-test-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut app = KardApp::seeded();
+        let list_id = app.lists[0].id;
+        app.apply_action(UiAction::CommitInlineListTitle {
+            list: list_id,
+            text: "First version".to_string(),
+        });
+        app.save_to_path(&path).unwrap();
+        app.apply_action(UiAction::CommitInlineListTitle {
+            list: list_id,
+            text: "Second version".to_string(),
+        });
+        app.save_to_path(&path).unwrap();
+
+        fs::write(&path, b"{ definitely not json").unwrap();
+        let loaded = KardApp::load_from_path(&path).unwrap();
+        assert_eq!(loaded.lists[0].title, "First version");
+
+        let repaired = fs::read_to_string(&path).unwrap();
+        assert!(serde_json::from_str::<PersistedState>(&repaired).is_ok());
+
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(storage::backup_path_for(&path));
     }
 }

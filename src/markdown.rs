@@ -17,6 +17,7 @@ use eframe::egui::{
 };
 use image::ImageEncoder as _;
 
+use crate::storage;
 use crate::theme::*;
 
 const LINK_COLOR: Color32 = Color32::from_rgb(0x2D, 0x6A, 0xA8);
@@ -336,30 +337,8 @@ fn materialize_data_uri(source: &str) -> Option<String> {
     persist_image_bytes(&bytes, extension).ok()
 }
 
-fn image_cache_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("XDG_CACHE_HOME") {
-        if !dir.trim().is_empty() {
-            return PathBuf::from(dir).join("kard").join("images");
-        }
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        if !home.trim().is_empty() {
-            return PathBuf::from(home)
-                .join(".cache")
-                .join("kard")
-                .join("images");
-        }
-    }
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        if !local.trim().is_empty() {
-            return PathBuf::from(local).join("kard").join("images");
-        }
-    }
-    std::env::temp_dir().join("kard").join("images")
-}
-
 fn persist_image_bytes(bytes: &[u8], extension: &str) -> Result<String, String> {
-    let path = store_image_bytes_in_dir(&image_cache_dir(), bytes, extension)?;
+    let path = store_image_bytes_in_dir(&storage::images_dir(), bytes, extension)?;
     Ok(shorten_home_path(&path))
 }
 
