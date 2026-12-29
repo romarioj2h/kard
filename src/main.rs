@@ -1815,6 +1815,7 @@ fn show_dialog(ctx: &Context, dialog: &mut Dialog) -> DialogResult {
     let mut result = DialogResult::Keep;
     let edit_mode = matches!(dialog, Dialog::EditCard { .. } | Dialog::EditList { .. });
 
+    let max_content_height = (ctx.content_rect().height() - 120.0).max(240.0);
     let modal = egui::Modal::new(Id::new("item_dialog"))
         .frame(
             Frame::new()
@@ -1826,107 +1827,119 @@ fn show_dialog(ctx: &Context, dialog: &mut Dialog) -> DialogResult {
         )
         .show(ctx, |ui| {
             ui.set_width(520.0);
-            match dialog {
-                Dialog::NewList {
-                    title,
-                    color,
-                    focus_title,
-                } => {
-                    dialog_heading(ui, "NEW LIST", "Create a list");
-                    ui.add_space(14.0);
-                    paint_field_label(ui, "TITLE");
-                    let response = styled_field(ui, |ui| {
-                        ui.add(
-                            TextEdit::singleline(title)
-                                .frame(Frame::NONE)
-                                .hint_text("List title")
-                                .font(regular(14.5))
-                                .text_color(INK)
-                                .desired_width(f32::INFINITY)
-                                .margin(Margin::symmetric(0, 3)),
-                        )
-                    });
-                    if *focus_title {
-                        response.request_focus();
-                        *focus_title = false;
+            ScrollArea::vertical()
+                .max_height(max_content_height)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    match dialog {
+                        Dialog::NewList {
+                            title,
+                            color,
+                            focus_title,
+                        } => {
+                            dialog_heading(ui, "NEW LIST", "Create a list");
+                            ui.add_space(14.0);
+                            paint_field_label(ui, "TITLE");
+                            let response = styled_field(ui, |ui| {
+                                ui.add(
+                                    TextEdit::singleline(title)
+                                        .frame(Frame::NONE)
+                                        .hint_text("List title")
+                                        .font(regular(14.5))
+                                        .text_color(INK)
+                                        .desired_width(f32::INFINITY)
+                                        .margin(Margin::symmetric(0, 3)),
+                                )
+                            });
+                            if *focus_title {
+                                response.request_focus();
+                                *focus_title = false;
+                            }
+                            ui.add_space(14.0);
+                            paint_field_label(
+                                ui,
+                                &format!("COLOR · {}", color.label().to_uppercase()),
+                            );
+                            color_picker(ui, color);
+                            ui.add_space(20.0);
+                            dialog_buttons(ui, &mut result, "Create list");
+                        }
+                        Dialog::EditList {
+                            title,
+                            color,
+                            focus_title,
+                            ..
+                        } => {
+                            dialog_heading(ui, "LIST", "Edit list");
+                            ui.add_space(14.0);
+                            paint_field_label(ui, "TITLE");
+                            let response = styled_field(ui, |ui| {
+                                ui.add(
+                                    TextEdit::singleline(title)
+                                        .frame(Frame::NONE)
+                                        .hint_text("List title")
+                                        .font(regular(14.5))
+                                        .text_color(INK)
+                                        .desired_width(f32::INFINITY)
+                                        .margin(Margin::symmetric(0, 3)),
+                                )
+                            });
+                            if *focus_title {
+                                response.request_focus();
+                                *focus_title = false;
+                            }
+                            ui.add_space(14.0);
+                            paint_field_label(
+                                ui,
+                                &format!("COLOR · {}", color.label().to_uppercase()),
+                            );
+                            color_picker(ui, color);
+                            ui.add_space(20.0);
+                            dialog_buttons(ui, &mut result, "Save changes");
+                        }
+                        Dialog::NewCard {
+                            title,
+                            description,
+                            editor,
+                            color,
+                            focus_title,
+                            ..
+                        } => {
+                            dialog_heading(ui, "NEW CARD", "Create a card");
+                            card_form(ui, title, description, editor, color, focus_title);
+                            ui.add_space(20.0);
+                            dialog_buttons(ui, &mut result, "Create card");
+                        }
+                        Dialog::EditCard {
+                            title,
+                            description,
+                            editor,
+                            color,
+                            focus_title,
+                            ..
+                        } => {
+                            dialog_heading(ui, "CARD", "Edit card");
+                            card_form(ui, title, description, editor, color, focus_title);
+                            ui.add_space(20.0);
+                            dialog_buttons(ui, &mut result, "Save changes");
+                        }
                     }
-                    ui.add_space(14.0);
-                    paint_field_label(ui, &format!("COLOR · {}", color.label().to_uppercase()));
-                    color_picker(ui, color);
-                    ui.add_space(20.0);
-                    dialog_buttons(ui, &mut result, "Create list");
-                }
-                Dialog::EditList {
-                    title,
-                    color,
-                    focus_title,
-                    ..
-                } => {
-                    dialog_heading(ui, "LIST", "Edit list");
-                    ui.add_space(14.0);
-                    paint_field_label(ui, "TITLE");
-                    let response = styled_field(ui, |ui| {
-                        ui.add(
-                            TextEdit::singleline(title)
-                                .frame(Frame::NONE)
-                                .hint_text("List title")
-                                .font(regular(14.5))
-                                .text_color(INK)
-                                .desired_width(f32::INFINITY)
-                                .margin(Margin::symmetric(0, 3)),
-                        )
-                    });
-                    if *focus_title {
-                        response.request_focus();
-                        *focus_title = false;
-                    }
-                    ui.add_space(14.0);
-                    paint_field_label(ui, &format!("COLOR · {}", color.label().to_uppercase()));
-                    color_picker(ui, color);
-                    ui.add_space(20.0);
-                    dialog_buttons(ui, &mut result, "Save changes");
-                }
-                Dialog::NewCard {
-                    title,
-                    description,
-                    editor,
-                    color,
-                    focus_title,
-                    ..
-                } => {
-                    dialog_heading(ui, "NEW CARD", "Create a card");
-                    card_form(ui, title, description, editor, color, focus_title);
-                    ui.add_space(20.0);
-                    dialog_buttons(ui, &mut result, "Create card");
-                }
-                Dialog::EditCard {
-                    title,
-                    description,
-                    editor,
-                    color,
-                    focus_title,
-                    ..
-                } => {
-                    dialog_heading(ui, "CARD", "Edit card");
-                    card_form(ui, title, description, editor, color, focus_title);
-                    ui.add_space(20.0);
-                    dialog_buttons(ui, &mut result, "Save changes");
-                }
-            }
 
-            if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter)) {
-                result = DialogResult::Save;
-            }
-            ui.add_space(10.0);
-            ui.label(
-                RichText::new(if edit_mode {
-                    "Ctrl+Enter or Esc saves  ·  click outside to cancel"
-                } else {
-                    "Ctrl+Enter saves  ·  Esc cancels"
-                })
-                .font(regular(11.5))
-                .color(FAINT),
-            );
+                    if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter)) {
+                        result = DialogResult::Save;
+                    }
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new(if edit_mode {
+                            "Ctrl+Enter or Esc saves  ·  click outside to cancel"
+                        } else {
+                            "Ctrl+Enter saves  ·  Esc cancels"
+                        })
+                        .font(regular(11.5))
+                        .color(FAINT),
+                    );
+                });
         });
 
     if result == DialogResult::Keep {
