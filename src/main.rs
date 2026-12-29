@@ -1,16 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod rich_text;
 mod theme;
 
 use eframe::egui::scroll_area::{DragScroll, ScrollSource};
 use eframe::egui::{
-    self, Align, Align2, Button, CentralPanel, Color32, Context, CursorIcon, DragAndDrop,
-    FontFamily, FontId, Frame, Id, Key, Label, LayerId, Layout, Margin, Modifiers, Order, Panel,
-    Pos2, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2,
-    pos2, text::LayoutJob, text::TextFormat, vec2,
+    self, Align, Align2, Button, CentralPanel, Color32, Context, CursorIcon, DragAndDrop, FontId,
+    Frame, Id, Key, Label, LayerId, Layout, Margin, Modifiers, Order, Panel, Pos2, Rect, Response,
+    RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2, text::LayoutJob,
+    text::TextFormat, vec2,
 };
 use eframe::epaint::Shadow;
 use eframe::{App, NativeOptions};
+use rich_text::{BlockKind, InlineStyle, RichDoc, RichEditorState, rich_text_editor};
 use theme::*;
 
 const LIST_WIDTH: f32 = 320.0;
@@ -108,7 +110,7 @@ struct CardId(u64);
 struct Card {
     id: CardId,
     title: String,
-    description: String,
+    description: RichDoc,
     color: PaletteColor,
 }
 
@@ -160,14 +162,16 @@ enum Dialog {
     NewCard {
         list: ListId,
         title: String,
-        description: String,
+        description: RichDoc,
+        editor: RichEditorState,
         color: PaletteColor,
         focus_title: bool,
     },
     EditCard {
         card: CardId,
         title: String,
-        description: String,
+        description: RichDoc,
+        editor: RichEditorState,
         color: PaletteColor,
         focus_title: bool,
     },
@@ -233,30 +237,66 @@ impl KardApp {
         let doing = app.seed_list("In Progress", PaletteColor::Orange);
         let done = app.seed_list("Done", PaletteColor::Green);
 
-        let first = app.seed_card(
-            todo,
-            "Plan project",
-            "**Define** the goal\n- *Break* it into tasks\n- Use `markdown` in descriptions",
-            PaletteColor::Slate,
+        let mut plan = RichDoc::from_plain(
+            "Define the goal\nBreak it into tasks\nUse rich text in descriptions",
         );
+        plan.blocks = vec![BlockKind::Heading2, BlockKind::Bullet, BlockKind::Bullet];
+        plan.style_phrase(
+            "Define",
+            InlineStyle {
+                bold: true,
+                ..Default::default()
+            },
+        );
+        plan.style_phrase(
+            "Break",
+            InlineStyle {
+                italic: true,
+                ..Default::default()
+            },
+        );
+        plan.style_phrase(
+            "rich text",
+            InlineStyle {
+                bold: true,
+                ..Default::default()
+            },
+        );
+        let first = app.seed_card(todo, "Plan project", plan, PaletteColor::Slate);
+
         app.seed_card(
             todo,
             "Buy groceries",
-            "Milk, eggs, bread, and coffee",
+            RichDoc::from_plain("Milk, eggs, bread, and coffee"),
             PaletteColor::Orange,
         );
-        app.seed_card(
-            doing,
-            "Build the board UI",
-            "Lists, cards, drag & drop, keyboard navigation.\n\n**Almost done!**",
-            PaletteColor::Blue,
+
+        let mut build = RichDoc::from_plain(
+            "Board features\nLists, cards, drag & drop, keyboard navigation.\nAlmost done — polish the details.",
         );
-        app.seed_card(
-            done,
-            "Set up Rust project",
-            "`cargo run` launches the app.",
-            PaletteColor::Green,
+        build.blocks = vec![
+            BlockKind::Heading2,
+            BlockKind::Paragraph,
+            BlockKind::Paragraph,
+        ];
+        build.style_phrase(
+            "Almost done",
+            InlineStyle {
+                bold: true,
+                ..Default::default()
+            },
         );
+        app.seed_card(doing, "Build the board UI", build, PaletteColor::Blue);
+
+        let mut setup = RichDoc::from_plain("Rust + egui\nRun cargo run to launch the app.");
+        setup.style_phrase(
+            "cargo run",
+            InlineStyle {
+                code: true,
+                ..Default::default()
+            },
+        );
+        app.seed_card(done, "Set up Rust project", setup, PaletteColor::Green);
 
         app.focus = Focus {
             list: Some(todo),
@@ -281,7 +321,7 @@ impl KardApp {
         &mut self,
         list: ListId,
         title: &str,
-        description: &str,
+        description: RichDoc,
         color: PaletteColor,
     ) -> CardId {
         let id = CardId(self.next_id);
@@ -290,7 +330,7 @@ impl KardApp {
             list.cards.push(Card {
                 id,
                 title: title.to_owned(),
-                description: description.to_owned(),
+                description,
                 color,
             });
         }
@@ -455,6 +495,7 @@ impl KardApp {
                 card: card_id,
                 title,
                 description,
+                editor: RichEditorState::default(),
                 color,
                 focus_title: true,
             });
@@ -522,7 +563,8 @@ impl KardApp {
                 self.dialog = Some(Dialog::NewCard {
                     list,
                     title: String::new(),
-                    description: String::new(),
+                    description: RichDoc::default(),
+                    editor: RichEditorState::default(),
                     color: PaletteColor::Slate,
                     focus_title: true,
                 });
@@ -548,7 +590,7 @@ impl KardApp {
                     target.cards.push(Card {
                         id,
                         title,
-                        description: String::new(),
+                        description: RichDoc::default(),
                         color: PaletteColor::Slate,
                     });
                     self.focus = Focus {
@@ -1863,24 +1905,26 @@ fn show_dialog(ctx: &Context, dialog: &mut Dialog) -> DialogResult {
                 Dialog::NewCard {
                     title,
                     description,
+                    editor,
                     color,
                     focus_title,
                     ..
                 } => {
                     dialog_heading(ui, "NEW CARD", "Create a card");
-                    card_form(ui, title, description, color, focus_title);
+                    card_form(ui, title, description, editor, color, focus_title);
                     ui.add_space(20.0);
                     dialog_buttons(ui, &mut result, "Create card");
                 }
                 Dialog::EditCard {
                     title,
                     description,
+                    editor,
                     color,
                     focus_title,
                     ..
                 } => {
                     dialog_heading(ui, "CARD", "Edit card");
-                    card_form(ui, title, description, color, focus_title);
+                    card_form(ui, title, description, editor, color, focus_title);
                     ui.add_space(20.0);
                     dialog_buttons(ui, &mut result, "Save changes");
                 }
@@ -1967,7 +2011,8 @@ fn styled_field(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> Response) -> Respo
 fn card_form(
     ui: &mut Ui,
     title: &mut String,
-    description: &mut String,
+    description: &mut RichDoc,
+    editor: &mut RichEditorState,
     color: &mut PaletteColor,
     focus_title: &mut bool,
 ) {
@@ -1990,35 +2035,16 @@ fn card_form(
     }
 
     ui.add_space(12.0);
-    paint_field_label(ui, "DESCRIPTION · MARKDOWN");
-    styled_field(ui, |ui| {
-        ui.add(
-            TextEdit::multiline(description)
-                .frame(Frame::NONE)
-                .hint_text("Supports # headings, **bold**, *italic*, `code`, and - lists")
-                .font(regular(14.0))
-                .text_color(INK)
-                .desired_width(f32::INFINITY)
-                .desired_rows(6)
-                .margin(Margin::symmetric(0, 2)),
-        )
-    });
+    paint_field_label(ui, "DESCRIPTION");
+    rich_text_editor(ui, description, editor);
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new("Select text and use the toolbar to format it.")
+            .font(regular(11.0))
+            .color(FAINT),
+    );
 
-    if !description.trim().is_empty() {
-        ui.add_space(12.0);
-        paint_field_label(ui, "PREVIEW");
-        Frame::new()
-            .fill(BG)
-            .stroke(Stroke::new(1.0, BORDER))
-            .corner_radius(12)
-            .inner_margin(Margin::same(12))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                render_markdown(ui, description, 13.0, mix(INK, MUTED, 0.28));
-            });
-    }
-
-    ui.add_space(14.0);
+    ui.add_space(12.0);
     paint_field_label(ui, &format!("COLOR · {}", color.label().to_uppercase()));
     color_picker(ui, color);
 }
@@ -2362,204 +2388,6 @@ fn paint_tracked(
     let rect = anchor.anchor_size(pos, size);
     painter.galley(rect.min, galley, color);
     size
-}
-
-// ---------------------------------------------------------------------------
-// Markdown rendering
-// ---------------------------------------------------------------------------
-
-fn render_markdown(ui: &mut Ui, text: &str, base_size: f32, base_color: Color32) {
-    let mut in_code = false;
-
-    for raw_line in text.lines() {
-        let line = raw_line.trim_end();
-        let trimmed = line.trim_start();
-
-        if trimmed.starts_with("```") {
-            in_code = !in_code;
-            continue;
-        }
-
-        if in_code {
-            let mut job = LayoutJob::default();
-            job.wrap.max_width = ui.available_width();
-            job.append(
-                line,
-                0.0,
-                TextFormat {
-                    font_id: FontId::new((base_size - 0.5).max(8.0), FontFamily::Monospace),
-                    color: WARNING_TEXT,
-                    background: FIELD_SOFT,
-                    ..Default::default()
-                },
-            );
-            ui.add(Label::new(job).wrap());
-            continue;
-        }
-
-        if trimmed.is_empty() {
-            ui.add_space(3.0);
-            continue;
-        }
-
-        if matches!(trimmed, "---" | "***" | "___") {
-            ui.add_space(2.0);
-            ui.separator();
-            ui.add_space(2.0);
-            continue;
-        }
-
-        let hash_count = trimmed.bytes().take_while(|&b| b == b'#').count();
-        if (1..=6).contains(&hash_count) && trimmed.as_bytes().get(hash_count) == Some(&b' ') {
-            let content = trimmed[hash_count + 1..].trim_start();
-            let size = match hash_count {
-                1 => base_size + 5.0,
-                2 => base_size + 3.0,
-                3 => base_size + 1.5,
-                _ => base_size + 0.5,
-            };
-            let mut job = LayoutJob::default();
-            job.wrap.max_width = ui.available_width();
-            append_inline(&mut job, content, size, INK, true, false);
-            ui.add(Label::new(job).wrap());
-            continue;
-        }
-
-        if let Some(rest) = trimmed.strip_prefix("> ") {
-            let mut job = LayoutJob::default();
-            job.wrap.max_width = ui.available_width();
-            append_inline(
-                &mut job,
-                rest,
-                base_size,
-                mix(base_color, MUTED, 0.5),
-                false,
-                true,
-            );
-            ui.add(Label::new(job).wrap());
-            continue;
-        }
-
-        let bullet = trimmed
-            .strip_prefix("- ")
-            .or_else(|| trimmed.strip_prefix("* "))
-            .or_else(|| trimmed.strip_prefix("+ "));
-        if let Some(rest) = bullet {
-            let mut job = LayoutJob::default();
-            job.wrap.max_width = ui.available_width();
-            job.append(
-                "  •  ",
-                0.0,
-                TextFormat {
-                    font_id: regular(base_size),
-                    color: ACCENT,
-                    ..Default::default()
-                },
-            );
-            append_inline(&mut job, rest, base_size, base_color, false, false);
-            ui.add(Label::new(job).wrap());
-            continue;
-        }
-
-        if let Some((prefix, rest)) = split_numbered(trimmed) {
-            let mut job = LayoutJob::default();
-            job.wrap.max_width = ui.available_width();
-            job.append(
-                &format!("  {prefix}  "),
-                0.0,
-                TextFormat {
-                    font_id: regular(base_size),
-                    color: base_color,
-                    ..Default::default()
-                },
-            );
-            append_inline(&mut job, rest, base_size, base_color, false, false);
-            ui.add(Label::new(job).wrap());
-            continue;
-        }
-
-        let mut job = LayoutJob::default();
-        job.wrap.max_width = ui.available_width();
-        append_inline(&mut job, line, base_size, base_color, false, false);
-        ui.add(Label::new(job).wrap());
-    }
-}
-
-fn split_numbered(s: &str) -> Option<(&str, &str)> {
-    let digits = s.bytes().take_while(|b| b.is_ascii_digit()).count();
-    if digits > 0 && s[digits..].starts_with(". ") {
-        Some((&s[..digits + 1], &s[digits + 2..]))
-    } else {
-        None
-    }
-}
-
-fn append_inline(
-    job: &mut LayoutJob,
-    text: &str,
-    size: f32,
-    color: Color32,
-    bold_init: bool,
-    italic_init: bool,
-) {
-    let mut bold = bold_init;
-    let mut italic = italic_init;
-    let mut code = false;
-    let mut buf = String::new();
-
-    let flush = |job: &mut LayoutJob, buf: &mut String, bold: bool, italic: bool, code: bool| {
-        if buf.is_empty() {
-            return;
-        }
-        let font = if code {
-            FontId::new((size - 0.5).max(8.0), FontFamily::Monospace)
-        } else if bold {
-            semibold(size)
-        } else {
-            regular(size)
-        };
-        let fmt = TextFormat {
-            font_id: font,
-            color: if code {
-                WARNING_TEXT
-            } else if bold {
-                INK
-            } else {
-                color
-            },
-            background: if code {
-                FIELD_SOFT
-            } else {
-                Color32::TRANSPARENT
-            },
-            italics: italic && !code,
-            ..Default::default()
-        };
-        job.append(buf, 0.0, fmt);
-        buf.clear();
-    };
-
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '`' => {
-                flush(job, &mut buf, bold, italic, code);
-                code = !code;
-            }
-            '*' => {
-                if chars.peek() == Some(&'*') {
-                    chars.next();
-                    flush(job, &mut buf, bold, italic, code);
-                    bold = !bold;
-                } else {
-                    flush(job, &mut buf, bold, italic, code);
-                    italic = !italic;
-                }
-            }
-            _ => buf.push(ch),
-        }
-    }
-    flush(job, &mut buf, bold, italic, code);
 }
 
 fn main() -> eframe::Result {

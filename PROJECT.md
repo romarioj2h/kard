@@ -12,7 +12,7 @@ create a trello like app with the following features:
     - color
 - create cards
     - title
-    - description (rich text or markdown (choose the easier) if posible)
+    - description (rich text editor)
     - color
 - move cards between lists
 - delete cards

@@ -11,8 +11,8 @@ cargo run
 ## Features
 
 - Create, edit, and delete lists (title + color)
-- Create, edit, and delete cards (title + Markdown description + color)
-- Markdown rendering for card descriptions
+- Create, edit, and delete cards (title + rich text description + color)
+- Rich text editor for descriptions (bold, italic, inline code, headings, bullet/numbered lists, quotes)
 - Single-click a card to open its editor
 - Double-click an empty list area to create a card inline by title
 - Drag the board background to scroll horizontally through lists (or drag a card near an edge to auto-scroll)
