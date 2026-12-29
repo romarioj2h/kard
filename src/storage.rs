@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// Base directory for Kard's persistent data.
-pub fn data_dir() -> PathBuf {
+/// Platform application data root (the parent of Kard's `kard` data dir).
+pub fn data_home() -> PathBuf {
     let base = if cfg!(target_os = "windows") {
         std::env::var_os("APPDATA")
             .map(PathBuf::from)
@@ -28,7 +28,12 @@ pub fn data_dir() -> PathBuf {
                     .map(|home| PathBuf::from(home).join(".local").join("share"))
             })
     };
-    base.unwrap_or_else(std::env::temp_dir).join("kard")
+    base.unwrap_or_else(std::env::temp_dir)
+}
+
+/// Base directory for Kard's persistent data.
+pub fn data_dir() -> PathBuf {
+    data_home().join("kard")
 }
 
 pub fn state_path() -> PathBuf {

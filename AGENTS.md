@@ -28,7 +28,7 @@ cargo build --release --offline   # release binary at target/release/kard
   - Archive actions and full-window Archive view (`show_archive_modal`, `render_archived_card`) with restore and permanent delete.
   - List/card creation, editing, deletion, moving, drag-and-drop, keyboard shortcuts, context menus, inline title editing, and inline new-card creation.
   - Modal dialogs for creating/editing lists and cards, color picker, and card title/description form.
-  - `main()` creates the native window (`Kard — Lists & Cards`, app id `kard`, embedded app icon).
+  - `main()` creates the native window (`Kard — Lists & Cards`, app id `kard`, embedded/window app icon). On Linux, `KardApp::new` also writes `~/.local/share/kard/kard.png` plus a `kard.desktop` entry (and hicolor icon copy) so Wayland/X11 panels and launchers can resolve the running app icon by app id `kard`.
 - `src/markdown.rs`
   - Markdown card description editor (`MarkdownEditorState`) with source `TextEdit` and rendered preview.
   - Markdown renderer (headings, bold/italic/code, lists, quotes, code blocks, clickable links, rendered images).
@@ -36,7 +36,7 @@ cargo build --release --offline   # release binary at target/release/kard
   - Tests for Markdown parsing, image paste detection, and preview rendering.
 - `src/theme.rs`
   - Design palette constants, embedded Inter font installer, global light theme style.
-  - Hand-painted icon helpers (`paint_check`, `paint_plus`, `paint_pencil`, `paint_trash`, etc.) and procedural app icon.
+  - Hand-painted icon helpers (`paint_check`, `paint_plus`, `paint_pencil`, `paint_trash`, etc.) and procedural app icon (`app_icon()` for the window and `app_icon_png()` for Linux desktop integration).
   - Adapted from the sibling `/home/romario/Projects/todo` project; some helpers are unused and covered by `#![allow(dead_code)]`.
 - `assets/fonts/`
   - Embedded Inter font weights (`Regular`, `Medium`, `SemiBold`, `Bold`) and their license.
