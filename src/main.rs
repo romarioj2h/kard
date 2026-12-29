@@ -1815,8 +1815,13 @@ fn show_dialog(ctx: &Context, dialog: &mut Dialog) -> DialogResult {
     let mut result = DialogResult::Keep;
     let edit_mode = matches!(dialog, Dialog::EditCard { .. } | Dialog::EditList { .. });
 
-    let max_content_height = (ctx.content_rect().height() - 120.0).max(240.0);
-    let modal = egui::Modal::new(Id::new("item_dialog"))
+    let modal_id = Id::new("item_dialog");
+    let max_content_height = (ctx.content_rect().height() - 80.0).max(240.0);
+    let modal = egui::Modal::new(modal_id)
+        .area(
+            egui::Modal::default_area(modal_id)
+                .default_size(vec2(520.0 + 48.0, max_content_height + 48.0)),
+        )
         .frame(
             Frame::new()
                 .fill(CARD)
