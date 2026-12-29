@@ -5,7 +5,6 @@ mod storage;
 mod theme;
 
 use std::collections::HashSet;
-use std::fs;
 use std::path::Path;
 
 use eframe::egui::scroll_area::{DragScroll, ScrollSource};
@@ -129,12 +128,30 @@ struct List {
 }
 
 const STATE_VERSION: u32 = 1;
+const ARCHIVE_VERSION: u32 = 1;
 
 #[derive(Serialize, Deserialize)]
 struct PersistedState {
     version: u32,
     next_id: u64,
     lists: Vec<List>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct ArchivedCard {
+    id: CardId,
+    title: String,
+    description: String,
+    color: PaletteColor,
+    list_id: ListId,
+    list_title: String,
+    list_color: PaletteColor,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ArchiveState {
+    version: u32,
+    cards: Vec<ArchivedCard>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -220,6 +237,11 @@ enum UiAction {
     OpenEditCardTitle(CardId),
     DeleteList(ListId),
     DeleteCard(CardId),
+    ArchiveCard(CardId),
+    OpenArchive,
+    CloseArchive,
+    RestoreArchivedCard(CardId),
+    DeleteArchivedCard(CardId),
     SetCardColor { card: CardId, color: PaletteColor },
     MoveCardToList { card: CardId, to_list: ListId },
     CommitInlineListTitle { list: ListId, text: String },
@@ -238,7 +260,11 @@ struct KardApp {
     focus: Focus,
     inline_edit: Option<InlineEdit>,
     dialog: Option<Dialog>,
+    archive: Vec<ArchivedCard>,
+    archive_open: bool,
+    archive_editor: MarkdownEditorState,
     dirty: bool,
+    archive_dirty: bool,
     persistence_enabled: bool,
 }
 
@@ -248,6 +274,7 @@ impl KardApp {
         install_style(&cc.egui_ctx);
         configure_style(&cc.egui_ctx);
         let mut app = Self::load_persisted().unwrap_or_else(Self::seeded);
+        app.archive = Self::load_archive_persisted();
         app.persistence_enabled = true;
         app
     }
@@ -257,17 +284,22 @@ impl KardApp {
     }
 
     fn load_from_path(path: &Path) -> Option<Self> {
-        let mut persisted = parse_state_file(path);
-        if persisted.is_none() {
-            let backup_path = storage::backup_path_for(path);
-            if let Some(backup) = parse_state_file(&backup_path) {
-                if let Ok(bytes) = fs::read(&backup_path) {
-                    let _ = storage::atomic_write(path, &bytes);
-                }
-                persisted = Some(backup);
-            }
-        }
-        persisted.map(Self::from_persisted)
+        storage::load_json_with_backup::<PersistedState>(path, |state| {
+            state.version >= 1 && state.version <= STATE_VERSION
+        })
+        .map(Self::from_persisted)
+    }
+
+    fn load_archive_persisted() -> Vec<ArchivedCard> {
+        Self::load_archive_from_path(&storage::archive_path())
+    }
+
+    fn load_archive_from_path(path: &Path) -> Vec<ArchivedCard> {
+        storage::load_json_with_backup::<ArchiveState>(path, |state| {
+            state.version >= 1 && state.version <= ARCHIVE_VERSION
+        })
+        .map(|state| state.cards)
+        .unwrap_or_default()
     }
 
     fn from_persisted(mut persisted: PersistedState) -> Self {
@@ -302,7 +334,11 @@ impl KardApp {
             focus,
             inline_edit: None,
             dialog: None,
+            archive: Vec::new(),
+            archive_open: false,
+            archive_editor: MarkdownEditorState::default(),
             dirty: false,
+            archive_dirty: false,
             persistence_enabled: false,
         }
     }
@@ -313,21 +349,15 @@ impl KardApp {
             next_id: self.next_id,
             lists: self.lists.clone(),
         };
-        let json = serde_json::to_string_pretty(&persisted)
-            .map_err(|err| format!("Could not serialize state: {err}"))?;
+        storage::save_json_with_backup(path, &persisted)
+    }
 
-        if let Ok(existing) = fs::read_to_string(path) {
-            if serde_json::from_str::<PersistedState>(&existing).is_ok() {
-                let backup_path = storage::backup_path_for(path);
-                if let Err(err) = storage::atomic_write(&backup_path, existing.as_bytes()) {
-                    eprintln!(
-                        "Kard: could not back up state to {}: {err}",
-                        backup_path.display()
-                    );
-                }
-            }
-        }
-        storage::atomic_write(path, json.as_bytes())
+    fn save_archive_to_path(&self, path: &Path) -> Result<(), String> {
+        let archive = ArchiveState {
+            version: ARCHIVE_VERSION,
+            cards: self.archive.clone(),
+        };
+        storage::save_json_with_backup(path, &archive)
     }
 
     fn save_persisted(&mut self) {
@@ -342,6 +372,18 @@ impl KardApp {
         self.dirty = false;
     }
 
+    fn save_archive_persisted(&mut self) {
+        if !self.persistence_enabled {
+            self.archive_dirty = false;
+            return;
+        }
+        let path = storage::archive_path();
+        if let Err(err) = self.save_archive_to_path(&path) {
+            eprintln!("Kard: could not save archive to {}: {err}", path.display());
+        }
+        self.archive_dirty = false;
+    }
+
     fn seeded() -> Self {
         let mut app = Self {
             lists: Vec::new(),
@@ -349,7 +391,11 @@ impl KardApp {
             focus: Focus::default(),
             inline_edit: None,
             dialog: None,
+            archive: Vec::new(),
+            archive_open: false,
+            archive_editor: MarkdownEditorState::default(),
             dirty: false,
+            archive_dirty: false,
             persistence_enabled: false,
         };
 
@@ -697,6 +743,17 @@ impl KardApp {
                 self.delete_list(id);
                 self.dirty = true;
             }
+            UiAction::ArchiveCard(id) => self.archive_card(id),
+            UiAction::OpenArchive => {
+                self.dialog = None;
+                self.inline_edit = None;
+                self.archive_open = true;
+            }
+            UiAction::CloseArchive => {
+                self.archive_open = false;
+            }
+            UiAction::RestoreArchivedCard(id) => self.restore_archived_card(id),
+            UiAction::DeleteArchivedCard(id) => self.delete_archived_card(id),
             UiAction::SetCardColor { card, color } => {
                 for list in &mut self.lists {
                     if let Some(card) = list.cards.iter_mut().find(|c| c.id == card) {
@@ -758,6 +815,104 @@ impl KardApp {
             Some(InlineEdit::CardTitle { card, .. }) if *card == card_id
         ) {
             self.inline_edit = None;
+        }
+    }
+
+    fn archive_card(&mut self, card_id: CardId) {
+        let focus = self.focus;
+        let mut new_focus = None;
+        let mut archived = None;
+        for list in &mut self.lists {
+            if let Some(pos) = list.cards.iter().position(|c| c.id == card_id) {
+                let card = list.cards.remove(pos);
+                archived = Some(ArchivedCard {
+                    id: card.id,
+                    title: card.title,
+                    description: card.description,
+                    color: card.color,
+                    list_id: list.id,
+                    list_title: list.title.clone(),
+                    list_color: list.color,
+                });
+                if focus.list == Some(list.id) && focus.card == Some(card_id) {
+                    let next_card = if list.cards.is_empty() {
+                        None
+                    } else {
+                        Some(list.cards[pos.min(list.cards.len() - 1)].id)
+                    };
+                    new_focus = Some(Focus {
+                        list: Some(list.id),
+                        card: next_card,
+                    });
+                }
+                break;
+            }
+        }
+        let Some(archived) = archived else {
+            return;
+        };
+        self.archive.insert(0, archived);
+        self.dirty = true;
+        self.archive_dirty = true;
+        if let Some(new_focus) = new_focus {
+            self.focus = new_focus;
+        }
+        if matches!(
+            &self.inline_edit,
+            Some(InlineEdit::CardTitle { card, .. }) if *card == card_id
+        ) {
+            self.inline_edit = None;
+        }
+    }
+
+    fn restore_archived_card(&mut self, archived_id: CardId) {
+        let Some(pos) = self.archive.iter().position(|card| card.id == archived_id) else {
+            return;
+        };
+        let archived = self.archive.remove(pos);
+        let new_id = CardId(self.next_id);
+        self.next_id = self.next_id.saturating_add(1);
+        let card = Card {
+            id: new_id,
+            title: archived.title,
+            description: archived.description,
+            color: archived.color,
+        };
+        let target_list = if let Some(list) = self
+            .lists
+            .iter_mut()
+            .find(|list| list.id == archived.list_id)
+        {
+            list.id
+        } else if !self.lists.is_empty() {
+            self.lists[0].id
+        } else {
+            let list_id = ListId(self.next_id);
+            self.next_id = self.next_id.saturating_add(1);
+            self.lists.push(List {
+                id: list_id,
+                title: normalize_title(&archived.list_title, "Restored list"),
+                color: archived.list_color,
+                cards: Vec::new(),
+            });
+            list_id
+        };
+        if let Some(list) = self.lists.iter_mut().find(|list| list.id == target_list) {
+            list.cards.push(card);
+        }
+        self.focus = Focus {
+            list: Some(target_list),
+            card: Some(new_id),
+        };
+        self.dirty = true;
+        self.archive_dirty = true;
+    }
+
+    fn delete_archived_card(&mut self, archived_id: CardId) {
+        let before = self.archive.len();
+        self.archive.retain(|card| card.id != archived_id);
+        if self.archive.len() != before {
+            self.archive_dirty = true;
         }
     }
 
@@ -899,16 +1054,10 @@ impl Drop for KardApp {
         if self.dirty {
             self.save_persisted();
         }
+        if self.archive_dirty {
+            self.save_archive_persisted();
+        }
     }
-}
-
-fn parse_state_file(path: &Path) -> Option<PersistedState> {
-    let raw = fs::read_to_string(path).ok()?;
-    let persisted: PersistedState = serde_json::from_str(&raw).ok()?;
-    if persisted.version == 0 || persisted.version > STATE_VERSION {
-        return None;
-    }
-    Some(persisted)
 }
 
 fn normalize_title(input: &str, fallback: &str) -> String {
@@ -934,7 +1083,7 @@ impl App for KardApp {
         self.normalize_focus();
 
         let mut scroll_to_focus = false;
-        if self.dialog.is_none() && self.inline_edit.is_none() {
+        if self.dialog.is_none() && self.inline_edit.is_none() && !self.archive_open {
             scroll_to_focus = self.handle_keyboard(&ctx);
         }
 
@@ -966,6 +1115,7 @@ impl App for KardApp {
                 render_main(
                     ui,
                     &self.lists,
+                    self.archive.len(),
                     self.focus,
                     &mut actions,
                     &mut inline_edit,
@@ -985,9 +1135,18 @@ impl App for KardApp {
                 DialogResult::Cancel => {}
             }
         }
+        if self.archive_open {
+            if let Some(action) = show_archive_modal(&ctx, &self.archive, &mut self.archive_editor)
+            {
+                self.apply_action(action);
+            }
+        }
         self.normalize_focus();
         if self.dirty {
             self.save_persisted();
+        }
+        if self.archive_dirty {
+            self.save_archive_persisted();
         }
     }
 }
@@ -1030,6 +1189,7 @@ fn configure_style(ctx: &Context) {
 fn render_main(
     ui: &mut Ui,
     lists: &[List],
+    archive_count: usize,
     focus: Focus,
     actions: &mut Vec<UiAction>,
     inline_edit: &mut Option<InlineEdit>,
@@ -1074,6 +1234,25 @@ fn render_main(
         ),
         vec2(124.0, 34.0),
     );
+    let archive_rect = Rect::from_min_size(
+        pos2(new_list_rect.left() - 10.0 - 116.0, new_list_rect.top()),
+        vec2(116.0, 34.0),
+    );
+    let archive_label = if archive_count > 0 {
+        format!("Archive ({archive_count})")
+    } else {
+        "Archive".to_owned()
+    };
+    if pill_button(
+        ui,
+        ui.make_persistent_id("archive_top"),
+        archive_rect,
+        &archive_label,
+        false,
+        true,
+    ) {
+        actions.push(UiAction::OpenArchive);
+    }
     if coral_button(
         ui,
         ui.make_persistent_id("new_list_top"),
@@ -1388,7 +1567,7 @@ fn render_footer(ui: &mut Ui, lists: &[List], width: f32) {
         painter.text(
             pos2(right, cy),
             Align2::RIGHT_CENTER,
-            "Click a card to edit  ·  Double-click list to add  ·  Right-click a card",
+            "Click a card to edit  ·  Double-click list to add  ·  Right-click a card to archive",
             regular(11.5),
             FAINT,
         );
@@ -1904,6 +2083,10 @@ fn render_card(
             ui.close();
         }
         ui.separator();
+        if ui.button("Archive").clicked() {
+            actions.push(UiAction::ArchiveCard(card.id));
+            ui.close();
+        }
         if ui.button("Delete").clicked() {
             actions.push(UiAction::DeleteCard(card.id));
             ui.close();
@@ -1950,6 +2133,183 @@ fn paint_drag_ghost(ui: &Ui, card: &Card) {
         semibold(14.0),
         INK,
     );
+}
+
+// ---------------------------------------------------------------------------
+// Archive view
+// ---------------------------------------------------------------------------
+
+fn show_archive_modal(
+    ctx: &Context,
+    archive: &[ArchivedCard],
+    editor_state: &mut MarkdownEditorState,
+) -> Option<UiAction> {
+    let mut action = None;
+    let viewport = ctx.content_rect();
+    let modal_id = Id::new("archive_dialog");
+    let modal = egui::Modal::new(modal_id)
+        .area(egui::Modal::default_area(modal_id).default_size(viewport.size()))
+        .frame(Frame::new().fill(CARD).inner_margin(Margin::same(24)))
+        .show(ctx, |ui| {
+            let content_width = (viewport.width() - 48.0).max(320.0);
+            let content_height = (viewport.height() - 48.0).max(200.0);
+            ui.allocate_ui_with_layout(
+                vec2(content_width, content_height),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.set_width(content_width);
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new("ARCHIVE")
+                                    .font(semibold(10.0))
+                                    .color(ACCENT_TEXT),
+                            );
+                            ui.label(RichText::new("Archived cards").font(bold(24.0)).color(INK));
+                            let count = archive.len();
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} archived card{}",
+                                    count,
+                                    if count == 1 { "" } else { "s" }
+                                ))
+                                .font(regular(11.5))
+                                .color(MUTED),
+                            );
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
+                            let (close_rect, _) =
+                                ui.allocate_exact_size(vec2(88.0, 34.0), Sense::hover());
+                            if pill_button(
+                                ui,
+                                Id::new("archive_close"),
+                                close_rect,
+                                "Close",
+                                false,
+                                true,
+                            ) {
+                                action = Some(UiAction::CloseArchive);
+                            }
+                        });
+                    });
+                    ui.add_space(14.0);
+                    let list_height = (content_height - 86.0).max(120.0);
+                    ScrollArea::vertical()
+                        .id_salt("archive_scroll")
+                        .max_height(list_height)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            if archive.is_empty() {
+                                let (rect, _) = ui.allocate_exact_size(
+                                    vec2(ui.available_width(), 220.0),
+                                    Sense::hover(),
+                                );
+                                let painter = ui.painter_at(rect);
+                                painter.text(
+                                    pos2(rect.center().x, rect.center().y - 10.0),
+                                    Align2::CENTER_CENTER,
+                                    "No archived cards",
+                                    semibold(16.0),
+                                    MUTED,
+                                );
+                                painter.text(
+                                    pos2(rect.center().x, rect.center().y + 14.0),
+                                    Align2::CENTER_CENTER,
+                                    "Use a card's context menu to archive it.",
+                                    regular(12.5),
+                                    FAINT,
+                                );
+                            } else {
+                                for archived in archive {
+                                    render_archived_card(ui, archived, editor_state, &mut action);
+                                    ui.add_space(10.0);
+                                }
+                            }
+                        });
+                },
+            );
+        });
+    if modal.should_close() {
+        action = Some(UiAction::CloseArchive);
+    }
+    action
+}
+
+fn render_archived_card(
+    ui: &mut Ui,
+    archived: &ArchivedCard,
+    editor_state: &mut MarkdownEditorState,
+    action: &mut Option<UiAction>,
+) {
+    let frame = Frame::new()
+        .fill(archived.color.card_bg())
+        .stroke(Stroke::new(1.0, archived.color.border()))
+        .corner_radius(14)
+        .inner_margin(Margin {
+            left: 18,
+            right: 14,
+            top: 12,
+            bottom: 12,
+        });
+    let response = frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            let controls_width = 228.0;
+            let text_width = (ui.available_width() - controls_width).max(140.0);
+            ui.vertical(|ui| {
+                ui.set_width(text_width);
+                ui.label(
+                    RichText::new(&archived.title)
+                        .font(semibold(15.5))
+                        .color(INK),
+                );
+                ui.label(
+                    RichText::new(format!("Archived from {}", archived.list_title))
+                        .font(regular(11.0))
+                        .color(MUTED),
+                );
+            });
+            ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
+                let (delete_rect, _) = ui.allocate_exact_size(vec2(118.0, 30.0), Sense::hover());
+                if pill_button(
+                    ui,
+                    ui.make_persistent_id(("archive_delete", archived.id.0)),
+                    delete_rect,
+                    "Delete forever",
+                    false,
+                    true,
+                ) {
+                    *action = Some(UiAction::DeleteArchivedCard(archived.id));
+                }
+                ui.add_space(6.0);
+                let (restore_rect, _) = ui.allocate_exact_size(vec2(84.0, 30.0), Sense::hover());
+                if pill_button(
+                    ui,
+                    ui.make_persistent_id(("archive_restore", archived.id.0)),
+                    restore_rect,
+                    "Restore",
+                    true,
+                    true,
+                ) {
+                    *action = Some(UiAction::RestoreArchivedCard(archived.id));
+                }
+            });
+        });
+        if !archived.description.trim().is_empty() {
+            ui.add_space(10.0);
+            Frame::new()
+                .fill(BG)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(10)
+                .inner_margin(Margin::same(10))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    markdown::markdown_preview(ui, &archived.description, editor_state);
+                });
+        }
+    });
+    paint_card_accent(ui, response.response.rect, archived.color.accent());
 }
 
 // ---------------------------------------------------------------------------
@@ -2583,6 +2943,7 @@ fn main() -> eframe::Result {
 mod tests {
     use super::*;
     use egui::{Event, RawInput};
+    use std::fs;
 
     fn press(app: &mut KardApp, key: Key) {
         let ctx = Context::default();
@@ -2820,5 +3181,56 @@ mod tests {
 
         let _ = fs::remove_file(&path);
         let _ = fs::remove_file(storage::backup_path_for(&path));
+    }
+
+    #[test]
+    fn archive_roundtrips_and_restores_cards() {
+        let mut app = KardApp::seeded();
+        let list_id = app.lists[0].id;
+        let card_id = app.lists[0].cards[0].id;
+        app.apply_action(UiAction::ArchiveCard(card_id));
+        assert!(app.locate_card(card_id).is_none());
+        assert_eq!(app.archive.len(), 1);
+        assert_eq!(app.archive[0].title, "Plan project");
+        assert!(app.dirty && app.archive_dirty);
+
+        let state_path = std::env::temp_dir().join(format!(
+            "kard-archive-state-test-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let archive_path = state_path.with_file_name(format!(
+            "{}.archive.json",
+            state_path.file_stem().unwrap().to_string_lossy()
+        ));
+        app.save_to_path(&state_path).unwrap();
+        app.save_archive_to_path(&archive_path).unwrap();
+
+        let mut loaded = KardApp::load_from_path(&state_path).unwrap();
+        loaded.archive = KardApp::load_archive_from_path(&archive_path);
+        assert_eq!(loaded.archive.len(), 1);
+        assert_eq!(loaded.archive[0].id, card_id);
+        assert_eq!(loaded.archive[0].list_id, list_id);
+        assert_eq!(loaded.archive[0].description, app.archive[0].description);
+
+        loaded.apply_action(UiAction::RestoreArchivedCard(card_id));
+        assert!(loaded.archive.is_empty());
+        let restored = loaded.lists[0].cards.last().unwrap();
+        assert_eq!(restored.title, "Plan project");
+        assert_eq!(loaded.focus.list, Some(list_id));
+        assert_eq!(loaded.focus.card, Some(restored.id));
+
+        loaded.apply_action(UiAction::OpenArchive);
+        assert!(loaded.archive_open);
+        loaded.apply_action(UiAction::CloseArchive);
+        assert!(!loaded.archive_open);
+
+        let _ = fs::remove_file(&state_path);
+        let _ = fs::remove_file(&archive_path);
+        let _ = fs::remove_file(storage::backup_path_for(&state_path));
+        let _ = fs::remove_file(storage::backup_path_for(&archive_path));
     }
 }

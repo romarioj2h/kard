@@ -24,7 +24,8 @@ cargo build --release --offline   # release binary at target/release/kard
 ## Repository layout
 
 - `src/main.rs`
-  - App state (`KardApp`), lists/cards/focus/actions, and all board/header/footer/list/card rendering.
+  - App state (`KardApp`), lists/cards/archive/focus/actions, and all board/header/footer/list/card rendering.
+  - Archive actions and full-window Archive view (`show_archive_modal`, `render_archived_card`) with restore and permanent delete.
   - List/card creation, editing, deletion, moving, drag-and-drop, keyboard shortcuts, context menus, inline title editing, and inline new-card creation.
   - Modal dialogs for creating/editing lists and cards, color picker, and card title/description form.
   - `main()` creates the native window (`Kard — Lists & Cards`, app id `kard`, embedded app icon).
@@ -68,7 +69,7 @@ The app follows the warm, calm style of the sibling `todo` app:
   - Arrow Up/Down move between cards; Up from the first card moves to the list header.
   - Enter opens editor for focused card/list.
 - **Context menus**:
-  - Card: Edit, Edit title, color selector (9 palette swatches), Move left, Move right, Delete.
+  - Card: Edit, Edit title, color selector (9 palette swatches), Move left, Move right, Archive, Delete.
   - List header title: Edit list, Edit title, Add card, Delete list.
 - **Dragging**:
   - Dragging a card onto another list moves it (appends to target list).
@@ -95,6 +96,7 @@ Implemented without external Markdown/editor crates in `src/markdown.rs`:
 - Seed data is created in `KardApp::seeded()` (3 lists, 4 cards, including sample Markdown formatting).
 - **Persistence**: `src/storage.rs` resolves the app data dir (`$XDG_DATA_HOME/kard` or `~/.local/share/kard` on Linux, `Application Support/kard` on macOS, `%APPDATA%/kard` on Windows). `KardApp` saves lists, cards, descriptions, colors, ordering, and `next_id` as versioned JSON to `state.json`, using a synced temp file + atomic rename, keeping the previous valid state in `state.json.bak`. On load, a corrupt/missing primary recovers from the backup and repairs the primary; otherwise it falls back to `KardApp::seeded()`. Loaded IDs are de-duplicated and `next_id` is repaired if needed. State is saved whenever `KardApp.dirty` is set and again in `Drop` if dirty. Transient UI state (focus, inline edits, open dialogs, editor state) is not persisted.
 - Pasted images are stored persistently under `<app data dir>/kard/images/` (not the ephemeral cache) and referenced from Markdown descriptions as `~/...` paths.
+- Archived cards are stored separately in `<app data dir>/kard/archive.json` (with `archive.json.bak` backup) via `storage::archive_path()`. Each archived card keeps its title, description, color, and source list metadata; restoring appends it to its original list (or another/fresh list if that list was deleted) with a fresh ID, and permanent delete removes it from the archive file.
 - Actions flow through `UiAction` collected during immediate-mode rendering, applied after rendering via `KardApp::apply_action` (keeps borrows simple). Follow this pattern when adding interactions.
 - Text input uses explicit `Id`s via `ui.make_persistent_id(...)`.
 
@@ -111,7 +113,7 @@ Implemented without external Markdown/editor crates in `src/markdown.rs`:
 ## Testing conventions
 
 - Run `cargo test --offline` before committing.
-- Existing tests cover keyboard navigation, Enter-to-edit, inline card creation, moving/deleting/editing actions, card color updates, Markdown image extraction, inline link ranges, image paste detection, base64 handling, and Markdown editor preview rendering.
+- Existing tests cover keyboard navigation, Enter-to-edit, inline card creation, moving/deleting/editing actions, card color updates, Markdown image extraction, inline link ranges, image paste detection, base64 handling, Markdown editor preview rendering, persistence round-trips/backup recovery, and archive round-trip/restore.
 - When changing model/action logic, add or update unit tests in the same file (`#[cfg(test)] mod tests`) rather than relying only on manual UI checks.
 
 ## Git

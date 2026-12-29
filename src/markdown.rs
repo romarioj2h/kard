@@ -155,6 +155,14 @@ fn insert_at_text_edit_cursor(
     output.response.request_focus();
 }
 
+/// Renders a read-only Markdown preview using the standard card preview style.
+pub fn markdown_preview(ui: &mut Ui, text: &str, state: &mut MarkdownEditorState) {
+    if text.trim().is_empty() {
+        return;
+    }
+    render_markdown(ui, text, 13.0, mix(INK, MUTED, 0.28), state);
+}
+
 // ---------------------------------------------------------------------------
 // Paste and clipboard handling
 // ---------------------------------------------------------------------------

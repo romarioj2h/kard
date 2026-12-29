@@ -15,6 +15,7 @@ create a trello like app with the following features:
     - description (Markdown with links and images)
     - color
 - move cards between lists
+- archive cards (separate archive file with a view to restore or permanently delete)
 - delete cards
 - delete lists
 - edit cards

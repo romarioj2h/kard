@@ -18,6 +18,7 @@ cargo run
 - Double-click an empty list area to create a card inline by title
 - Drag the board background to scroll horizontally through lists (or drag a card near an edge to auto-scroll)
 - Move cards between lists by dragging or via the card context menu
+- Archive cards from the card context menu and view/restore/delete them in the Archive view
 - Card context menu: Edit, Edit title, color selector, Move left/right, Delete
 - Card list view shows titles only (descriptions are shown in the editor)
 - Full-width board layout with no side panel

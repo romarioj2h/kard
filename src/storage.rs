@@ -4,6 +4,9 @@ use std::fs::{self, File};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
 /// Base directory for Kard's persistent data.
 pub fn data_dir() -> PathBuf {
     let base = if cfg!(target_os = "windows") {
@@ -30,6 +33,10 @@ pub fn data_dir() -> PathBuf {
 
 pub fn state_path() -> PathBuf {
     data_dir().join("state.json")
+}
+
+pub fn archive_path() -> PathBuf {
+    data_dir().join("archive.json")
 }
 
 pub fn backup_path_for(path: &Path) -> PathBuf {
@@ -75,4 +82,49 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         let _ = dir.sync_all();
     }
     Ok(())
+}
+
+/// Saves a JSON value with a synced temp file + atomic rename, keeping the
+/// previous valid JSON file as a `.bak` sibling.
+pub fn save_json_with_backup<T: Serialize + DeserializeOwned>(
+    path: &Path,
+    value: &T,
+) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(value)
+        .map_err(|err| format!("Could not serialize state: {err}"))?;
+    if let Ok(existing) = fs::read_to_string(path) {
+        if serde_json::from_str::<T>(&existing).is_ok() {
+            let backup_path = backup_path_for(path);
+            if let Err(err) = atomic_write(&backup_path, existing.as_bytes()) {
+                eprintln!(
+                    "Kard: could not back up state to {}: {err}",
+                    backup_path.display()
+                );
+            }
+        }
+    }
+    atomic_write(path, json.as_bytes())
+}
+
+/// Loads a JSON value, falling back to (and repairing from) its `.bak` sibling.
+pub fn load_json_with_backup<T: DeserializeOwned>(
+    path: &Path,
+    validate: impl Fn(&T) -> bool,
+) -> Option<T> {
+    let try_read = |candidate: &Path| -> Option<T> {
+        let raw = fs::read_to_string(candidate).ok()?;
+        let value: T = serde_json::from_str(&raw).ok()?;
+        validate(&value).then_some(value)
+    };
+    let mut value = try_read(path);
+    if value.is_none() {
+        let backup_path = backup_path_for(path);
+        if let Some(backup) = try_read(&backup_path) {
+            if let Ok(bytes) = fs::read(&backup_path) {
+                let _ = atomic_write(path, &bytes);
+            }
+            value = Some(backup);
+        }
+    }
+    value
 }
