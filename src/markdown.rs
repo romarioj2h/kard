@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
 
 use eframe::egui::{
@@ -250,6 +250,11 @@ pub fn handle_paste_input(
 }
 
 fn queue_image(state: &mut MarkdownEditorState, alt: &str, source: &str) {
+    let source = if source.starts_with("data:image/") {
+        materialize_data_uri(source).unwrap_or_else(|| source.to_owned())
+    } else {
+        source.to_owned()
+    };
     let snippet = format!("![{}]({})", escape_alt(alt), source);
     if let Some(existing) = state.pending_insert.as_mut() {
         existing.push('\n');
@@ -267,7 +272,12 @@ fn clipboard_image_source() -> Result<Option<String>, String> {
     let mut clipboard = arboard::Clipboard::new()
         .map_err(|err| format!("Could not access the clipboard: {err}"))?;
     if let Ok(image) = clipboard.get_image() {
-        return encode_clipboard_image(image).map(Some);
+        let png = encode_clipboard_image_png(image)?;
+        let source = match persist_image_bytes(&png, "png") {
+            Ok(path) => path,
+            Err(_) => format!("data:image/png;base64,{}", encode_base64(&png)),
+        };
+        return Ok(Some(source));
     }
     if let Ok(paths) = clipboard.get().file_list() {
         for path in paths {
@@ -278,13 +288,18 @@ fn clipboard_image_source() -> Result<Option<String>, String> {
     }
     if let Ok(text) = clipboard.get_text() {
         if let Some(source) = image_source_from_text(&text) {
+            if source.starts_with("data:image/") {
+                if let Some(path) = materialize_data_uri(&source) {
+                    return Ok(Some(path));
+                }
+            }
             return Ok(Some(source));
         }
     }
     Ok(None)
 }
 
-fn encode_clipboard_image(image: arboard::ImageData<'_>) -> Result<String, String> {
+fn encode_clipboard_image_png(image: arboard::ImageData<'_>) -> Result<Vec<u8>, String> {
     let width = u32::try_from(image.width).map_err(|_| "Clipboard image is too wide".to_owned())?;
     let height =
         u32::try_from(image.height).map_err(|_| "Clipboard image is too tall".to_owned())?;
@@ -305,7 +320,72 @@ fn encode_clipboard_image(image: arboard::ImageData<'_>) -> Result<String, Strin
             image::ExtendedColorType::Rgba8,
         )
         .map_err(|err| format!("Could not encode clipboard image: {err}"))?;
-    Ok(format!("data:image/png;base64,{}", encode_base64(&png)))
+    Ok(png)
+}
+
+fn materialize_data_uri(source: &str) -> Option<String> {
+    let rest = source.strip_prefix("data:image/")?;
+    let (mime, data) = rest.split_once(";base64,")?;
+    let mime = mime.split(';').next().unwrap_or("png").to_ascii_lowercase();
+    let extension = match mime.as_str() {
+        "jpeg" | "jpg" => "jpg",
+        "bmp" => "bmp",
+        _ => "png",
+    };
+    let bytes = decode_base64(data)?;
+    persist_image_bytes(&bytes, extension).ok()
+}
+
+fn image_cache_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("XDG_CACHE_HOME") {
+        if !dir.trim().is_empty() {
+            return PathBuf::from(dir).join("kard").join("images");
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.trim().is_empty() {
+            return PathBuf::from(home)
+                .join(".cache")
+                .join("kard")
+                .join("images");
+        }
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        if !local.trim().is_empty() {
+            return PathBuf::from(local).join("kard").join("images");
+        }
+    }
+    std::env::temp_dir().join("kard").join("images")
+}
+
+fn persist_image_bytes(bytes: &[u8], extension: &str) -> Result<String, String> {
+    let path = store_image_bytes_in_dir(&image_cache_dir(), bytes, extension)?;
+    Ok(shorten_home_path(&path))
+}
+
+fn store_image_bytes_in_dir(dir: &Path, bytes: &[u8], extension: &str) -> Result<PathBuf, String> {
+    fs::create_dir_all(dir).map_err(|err| format!("Could not create image cache folder: {err}"))?;
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    let extension = extension.trim_start_matches('.').to_ascii_lowercase();
+    let path = dir.join(format!("pasted-{:016x}.{}", hasher.finish(), extension));
+    if !path.is_file() {
+        fs::write(&path, bytes).map_err(|err| format!("Could not save pasted image: {err}"))?;
+    }
+    Ok(path)
+}
+
+fn shorten_home_path(path: &Path) -> String {
+    let path_str = path.to_string_lossy();
+    if let Ok(home) = std::env::var("HOME") {
+        let home = home.trim_end_matches('/');
+        if let Some(rest) = path_str.strip_prefix(home) {
+            if rest.starts_with('/') {
+                return format!("~{rest}");
+            }
+        }
+    }
+    path_str.into_owned()
 }
 
 fn image_source_from_text(text: &str) -> Option<String> {
@@ -1052,6 +1132,29 @@ mod tests {
         let bytes = [0u8, 1, 2, 3, 250, 251, 252, 253];
         let encoded = encode_base64(&bytes);
         assert_eq!(decode_base64(&encoded).unwrap(), bytes);
+    }
+
+    #[test]
+    fn pasted_images_are_stored_as_short_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "kard-image-store-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let bytes = b"fake png bytes";
+        let path = store_image_bytes_in_dir(&dir, bytes, "png").unwrap();
+        assert!(path.is_file());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("png"));
+        assert!(
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| stem.starts_with("pasted-"))
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
