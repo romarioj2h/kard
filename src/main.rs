@@ -177,6 +177,24 @@ enum Dialog {
     },
 }
 
+impl Dialog {
+    fn rich_editor_mut(&mut self) -> Option<(&mut RichDoc, &mut RichEditorState)> {
+        match self {
+            Dialog::NewCard {
+                description,
+                editor,
+                ..
+            }
+            | Dialog::EditCard {
+                description,
+                editor,
+                ..
+            } => Some((description, editor)),
+            _ => None,
+        }
+    }
+}
+
 #[derive(PartialEq, Eq)]
 enum DialogResult {
     Keep,
@@ -803,6 +821,14 @@ fn normalize_title(input: &str, fallback: &str) -> String {
 }
 
 impl App for KardApp {
+    fn raw_input_hook(&mut self, _ctx: &Context, raw_input: &mut egui::RawInput) {
+        if let Some(dialog) = self.dialog.as_mut() {
+            if let Some((description, editor)) = dialog.rich_editor_mut() {
+                rich_text::handle_paste_input(raw_input, description, editor);
+            }
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.normalize_focus();
@@ -2039,7 +2065,7 @@ fn card_form(
     rich_text_editor(ui, description, editor);
     ui.add_space(4.0);
     ui.label(
-        RichText::new("Select text and use the toolbar to format it.")
+        RichText::new("Select text and use the toolbar to format it  ·  Ctrl+V pastes images")
             .font(regular(11.0))
             .color(FAINT),
     );

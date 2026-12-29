@@ -1,18 +1,23 @@
 //! A small rich-text description model and inline editor.
 
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
 use std::fs;
+use std::hash::{Hash, Hasher};
+use std::path::Path;
 use std::process::Command as ProcessCommand;
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align2, Color32, ColorImage, CursorIcon, FontFamily, FontId, Frame, Id, Image, Margin,
-    Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, TextureHandle, TextureOptions, Ui, Vec2,
+    self, Align2, Color32, ColorImage, CursorIcon, Event, FontFamily, FontId, Frame, Id, Image,
+    Key, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, TextureHandle,
+    TextureOptions, Ui, Vec2,
     load::SizedTexture,
     pos2,
     text::{CCursor, CCursorRange, Galley, LayoutJob, TextFormat},
     widgets::text_edit::TextEditOutput,
 };
+use image::ImageEncoder as _;
 
 use crate::theme::*;
 
@@ -172,6 +177,8 @@ pub struct RichEditorState {
     link_draft: Option<LinkDraft>,
     image_draft: Option<ImageDraft>,
     image_cache: HashMap<String, CachedImage>,
+    editor_focused: bool,
+    paste_consumed: bool,
 }
 
 impl RichDoc {
@@ -362,22 +369,23 @@ impl RichDoc {
         self.styles.retain(|r| r.end > r.start && r.style.any());
 
         // Keep link ranges pointing at the right characters.
-        let inherited_link = if insert_len > 0 {
-            let mut inherited = None;
-            if prefix > 0 {
-                if let Some(link) = link_at(&self.links, prefix - 1) {
-                    inherited = Some(link.url.clone());
+        let inherited_link =
+            if insert_len > 0 && old_chars.get(prefix.wrapping_sub(1)) != Some(&'\n') {
+                let mut inherited = None;
+                if prefix > 0 {
+                    if let Some(link) = link_at(&self.links, prefix - 1) {
+                        inherited = Some(link.url.clone());
+                    }
                 }
-            }
-            if inherited.is_none() && prefix < old_count {
-                if let Some(link) = link_at(&self.links, prefix) {
-                    inherited = Some(link.url.clone());
+                if inherited.is_none() && prefix < old_count {
+                    if let Some(link) = link_at(&self.links, prefix) {
+                        inherited = Some(link.url.clone());
+                    }
                 }
-            }
-            inherited
-        } else {
-            None
-        };
+                inherited
+            } else {
+                None
+            };
         let mut updated_links = Vec::with_capacity(self.links.len() + 1);
         for link in &self.links {
             if link.end <= prefix {
@@ -415,11 +423,18 @@ impl RichDoc {
         }
         if insert_len > 0 {
             if let Some(url) = inherited_link {
-                updated_links.push(LinkRange {
-                    start: prefix,
-                    end: prefix + insert_len,
-                    url,
-                });
+                let inserted = &new_chars[prefix..prefix + insert_len];
+                let linked_len = inserted
+                    .iter()
+                    .position(|&c| c == '\n')
+                    .unwrap_or(inserted.len());
+                if linked_len > 0 {
+                    updated_links.push(LinkRange {
+                        start: prefix,
+                        end: prefix + linked_len,
+                        url,
+                    });
+                }
             }
         }
         self.links = updated_links;
@@ -437,6 +452,249 @@ impl RichDoc {
         }
         let _ = delete_len;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Paste and clipboard handling
+// ---------------------------------------------------------------------------
+
+/// Handles image paste and image file drops before egui processes the raw input.
+///
+/// egui's `TextEdit` only receives clipboard text, so clipboard bitmaps have to be
+/// read directly from the OS clipboard. When the clipboard only contains an image,
+/// egui-winit emits no paste event; in that case the key-release of Ctrl/Cmd+V is
+/// used to know that the user asked to paste.
+pub fn handle_paste_input(
+    raw_input: &mut egui::RawInput,
+    doc: &mut RichDoc,
+    state: &mut RichEditorState,
+) {
+    if !raw_input.dropped_files.is_empty() {
+        let files = std::mem::take(&mut raw_input.dropped_files);
+        for file in files {
+            let Some(path) = file.path.as_ref() else {
+                continue;
+            };
+            if !is_supported_image_path(path) {
+                continue;
+            }
+            let source = path.to_string_lossy().into_owned();
+            let alt = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "Dropped image".to_owned());
+            doc.images.push(RichImage { source, alt });
+        }
+    }
+
+    if !state.editor_focused {
+        return;
+    }
+
+    let has_paste_event = raw_input
+        .events
+        .iter()
+        .any(|event| matches!(event, Event::Paste(_)));
+    let has_paste_release = raw_input.events.iter().any(|event| {
+        matches!(
+            event,
+            Event::Key {
+                key,
+                pressed: false,
+                modifiers,
+                ..
+            } if matches!(*key, Key::V | Key::Paste) && modifiers.command
+        )
+    });
+    if !has_paste_event && !has_paste_release {
+        return;
+    }
+
+    let mut clipboard_query: Option<Option<String>> = None;
+    let mut get_clipboard_source = || -> Option<String> {
+        if clipboard_query.is_none() {
+            clipboard_query = Some(clipboard_image_source().ok().flatten());
+        }
+        clipboard_query.clone().flatten()
+    };
+
+    if has_paste_event {
+        let mut inserted = false;
+        let mut paste_event_seen = false;
+        raw_input.events.retain(|event| {
+            let Event::Paste(text) = event else {
+                return true;
+            };
+            paste_event_seen = true;
+            let source = image_source_from_text(text).or_else(|| get_clipboard_source());
+            if let Some(source) = source {
+                doc.images.push(RichImage {
+                    source,
+                    alt: "Pasted image".to_owned(),
+                });
+                inserted = true;
+                false
+            } else {
+                true
+            }
+        });
+        if paste_event_seen {
+            if inserted {
+                state.focus_editor = true;
+            }
+            state.paste_consumed = !has_paste_release;
+            return;
+        }
+    }
+
+    if has_paste_release {
+        if state.paste_consumed {
+            state.paste_consumed = false;
+            return;
+        }
+        if let Some(source) = get_clipboard_source() {
+            doc.images.push(RichImage {
+                source,
+                alt: "Pasted image".to_owned(),
+            });
+            state.focus_editor = true;
+        }
+    }
+}
+
+fn clipboard_image_source() -> Result<Option<String>, String> {
+    let mut clipboard = arboard::Clipboard::new()
+        .map_err(|err| format!("Could not access the clipboard: {err}"))?;
+    if let Ok(image) = clipboard.get_image() {
+        return encode_clipboard_image(image).map(Some);
+    }
+    if let Ok(paths) = clipboard.get().file_list() {
+        for path in paths {
+            if is_supported_image_path(&path) {
+                return Ok(Some(path.to_string_lossy().into_owned()));
+            }
+        }
+    }
+    if let Ok(text) = clipboard.get_text() {
+        if let Some(source) = image_source_from_text(&text) {
+            return Ok(Some(source));
+        }
+    }
+    Ok(None)
+}
+
+fn encode_clipboard_image(image: arboard::ImageData<'_>) -> Result<String, String> {
+    let width = u32::try_from(image.width).map_err(|_| "Clipboard image is too wide".to_owned())?;
+    let height =
+        u32::try_from(image.height).map_err(|_| "Clipboard image is too tall".to_owned())?;
+    if width == 0 || height == 0 {
+        return Err("Clipboard image is empty".to_owned());
+    }
+    let expected = width as usize * height as usize * 4;
+    if image.bytes.len() != expected {
+        return Err("Clipboard image has unexpected pixel data".to_owned());
+    }
+    let mut png = Vec::new();
+    let encoder = image::codecs::png::PngEncoder::new(&mut png);
+    encoder
+        .write_image(
+            image.bytes.as_ref(),
+            width,
+            height,
+            image::ExtendedColorType::Rgba8,
+        )
+        .map_err(|err| format!("Could not encode clipboard image: {err}"))?;
+    Ok(format!("data:image/png;base64,{}", encode_base64(&png)))
+}
+
+fn image_source_from_text(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.contains('\n') || trimmed.contains('\r') {
+        return None;
+    }
+    if trimmed.starts_with("data:image/") && trimmed.contains(";base64,") {
+        return Some(trimmed.to_owned());
+    }
+    let local = resolve_local_image_path(trimmed);
+    let path = Path::new(&local);
+    if path.is_file() && is_supported_image_path(path) {
+        return Some(trimmed.to_owned());
+    }
+    None
+}
+
+fn is_supported_image_path(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.to_ascii_lowercase())
+            .as_deref(),
+        Some("png" | "jpg" | "jpeg" | "bmp")
+    )
+}
+
+fn resolve_local_image_path(src: &str) -> String {
+    let src = src.trim();
+    if let Some(rest) = src.strip_prefix("file://") {
+        return decode_percent(rest);
+    }
+    if let Some(rest) = src.strip_prefix("~/") {
+        return format!("{}/{}", std::env::var("HOME").unwrap_or_default(), rest);
+    }
+    src.to_owned()
+}
+
+fn decode_percent(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let (Some(high), Some(low)) =
+                (hex_value(bytes[index + 1]), hex_value(bytes[index + 2]))
+            {
+                out.push((high << 4) | low);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut output = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        output.push(TABLE[((n >> 18) & 63) as usize] as char);
+        output.push(TABLE[((n >> 12) & 63) as usize] as char);
+        output.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        output.push(if chunk.len() > 2 {
+            TABLE[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    output
 }
 
 // ---------------------------------------------------------------------------
@@ -907,6 +1165,28 @@ pub fn rich_text_editor(ui: &mut Ui, doc: &mut RichDoc, state: &mut RichEditorSt
                     }
                 }
             }
+            ImagePanelAction::PasteClipboard => {
+                let mut draft = state.image_draft.take().unwrap_or_default();
+                let alt = if draft.alt.trim().is_empty() {
+                    "Pasted image".to_owned()
+                } else {
+                    draft.alt.trim().to_owned()
+                };
+                match clipboard_image_source() {
+                    Ok(Some(source)) => {
+                        doc.images.push(RichImage { source, alt });
+                        state.image_draft = None;
+                    }
+                    Ok(None) => {
+                        draft.error = Some("Clipboard does not contain an image".to_owned());
+                        state.image_draft = Some(draft);
+                    }
+                    Err(message) => {
+                        draft.error = Some(message);
+                        state.image_draft = Some(draft);
+                    }
+                }
+            }
             ImagePanelAction::Cancel => {
                 state.image_draft = None;
             }
@@ -998,7 +1278,13 @@ pub fn rich_text_editor(ui: &mut Ui, doc: &mut RichDoc, state: &mut RichEditorSt
         state.focus_editor = false;
     }
 
-    if output.response.has_focus() {
+    let editor_has_focus = output.response.has_focus();
+    state.editor_focused = editor_has_focus;
+    if !editor_has_focus {
+        state.paste_consumed = false;
+    }
+
+    if editor_has_focus {
         ui.painter().rect_stroke(
             frame_rect.expand(3.0),
             15.0,
@@ -1011,6 +1297,19 @@ pub fn rich_text_editor(ui: &mut Ui, doc: &mut RichDoc, state: &mut RichEditorSt
             Stroke::new(1.5, ACCENT),
             StrokeKind::Inside,
         );
+    }
+
+    if let Some(pointer) = ui.ctx().input(|i| i.pointer.hover_pos()) {
+        if frame_rect.contains(pointer) {
+            if let Some(url) =
+                link_url_at_pointer(&output.galley, output.galley_pos, &doc.links, pointer)
+            {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                if output.response.clicked_by(egui::PointerButton::Primary) {
+                    open_link_url(ui.ctx(), &url);
+                }
+            }
+        }
     }
 
     paint_gutter(ui, &doc.blocks, &output, frame_rect);
@@ -1143,6 +1442,7 @@ enum LinkPanelAction {
 enum ImagePanelAction {
     None,
     Add,
+    PasteClipboard,
     Cancel,
 }
 
@@ -1267,9 +1567,18 @@ fn render_image_panel(ui: &mut Ui, draft: &mut ImageDraft) -> ImagePanelAction {
                 ui.label(RichText::new(error).font(regular(11.0)).color(DANGER));
             }
             ui.add_space(8.0);
+            ui.label(
+                RichText::new("Tip: you can also paste an image directly with Ctrl+V.")
+                    .font(regular(11.0))
+                    .color(FAINT),
+            );
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if panel_button(ui, "Add image", true, true) {
                     action = ImagePanelAction::Add;
+                }
+                if panel_button(ui, "Paste clipboard", false, true) {
+                    action = ImagePanelAction::PasteClipboard;
                 }
                 if panel_button(ui, "Cancel", false, true) {
                     action = ImagePanelAction::Cancel;
@@ -1537,8 +1846,10 @@ fn load_image_texture(ctx: &egui::Context, source: &str) -> CachedImage {
                     [width as usize, height as usize],
                     rgba.as_raw(),
                 );
+                let mut hasher = DefaultHasher::new();
+                source.hash(&mut hasher);
                 let texture = ctx.load_texture(
-                    format!("kard-rich-image-{source}"),
+                    format!("kard-rich-image-{:016x}", hasher.finish()),
                     color,
                     TextureOptions::LINEAR,
                 );
@@ -1581,13 +1892,7 @@ fn load_image_bytes(source: &str) -> Result<Vec<u8>, String> {
         }
         return Ok(output.stdout);
     }
-    let path = if let Some(rest) = src.strip_prefix("file://") {
-        rest.to_owned()
-    } else if let Some(rest) = src.strip_prefix("~/") {
-        format!("{}/{}", std::env::var("HOME").unwrap_or_default(), rest)
-    } else {
-        src.to_owned()
-    };
+    let path = resolve_local_image_path(src);
     fs::read(&path).map_err(|err| format!("Could not read image: {err}"))
 }
 
@@ -1615,6 +1920,58 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
         }
     }
     Some(output)
+}
+
+fn link_url_at_pointer(
+    galley: &Galley,
+    galley_pos: Pos2,
+    links: &[LinkRange],
+    pointer: Pos2,
+) -> Option<String> {
+    let mut char_index = 0usize;
+    for placed in &galley.rows {
+        let row_rect = Rect::from_min_size(
+            pos2(galley_pos.x + placed.pos.x, galley_pos.y + placed.pos.y),
+            placed.row.size,
+        );
+        if row_rect.contains(pointer) {
+            let mut index = char_index;
+            for glyph in &placed.row.glyphs {
+                let x0 = galley_pos.x + placed.pos.x + glyph.pos.x;
+                let x1 = x0 + glyph.advance_width;
+                if pointer.x >= x0 && pointer.x <= x1 {
+                    if let Some(link) = link_at(links, index) {
+                        return Some(link.url.clone());
+                    }
+                }
+                index += 1;
+            }
+        }
+        char_index += placed.row.glyphs.len();
+        if placed.ends_with_newline {
+            char_index += 1;
+        }
+    }
+    None
+}
+
+fn open_link_url(ctx: &egui::Context, url: &str) {
+    let url = url.trim();
+    if url.is_empty() || url.starts_with('#') {
+        return;
+    }
+    let target = if url.starts_with('/') {
+        format!("file://{url}")
+    } else if let Some(rest) = url.strip_prefix("~/") {
+        format!(
+            "file://{}/{}",
+            std::env::var("HOME").unwrap_or_default(),
+            rest
+        )
+    } else {
+        url.to_owned()
+    };
+    ctx.open_url(egui::OpenUrl::new_tab(target));
 }
 
 fn build_rich_galley(
@@ -1876,6 +2233,81 @@ mod tests {
         let doc_len = doc.text.chars().count();
         remove_link_range(&mut doc, &mut state, 0, doc_len);
         assert!(doc.links.is_empty());
+    }
+
+    #[test]
+    fn base64_roundtrip_for_image_data_uri() {
+        let bytes = [0u8, 1, 2, 3, 250, 251, 252, 253];
+        let encoded = encode_base64(&bytes);
+        assert_eq!(decode_base64(&encoded).unwrap(), bytes);
+    }
+
+    #[test]
+    fn image_sources_are_detected_from_pasted_text() {
+        let data = "data:image/png;base64,AAAA";
+        assert_eq!(image_source_from_text(data).as_deref(), Some(data));
+        assert_eq!(image_source_from_text("just some text"), None);
+        assert_eq!(image_source_from_text("https://example.com/a.png"), None);
+
+        let path = std::env::temp_dir().join(format!(
+            "kard-test-{}-{}.png",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::write(&path, b"not really a png").unwrap();
+        let path_str = path.to_string_lossy().into_owned();
+        assert_eq!(
+            image_source_from_text(&path_str).as_deref(),
+            Some(path_str.as_str())
+        );
+        let uri = format!("file://{path_str}");
+        assert_eq!(image_source_from_text(&uri).as_deref(), Some(uri.as_str()));
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn paste_event_inserts_data_uri_image() {
+        let mut doc = RichDoc::from_plain("hello");
+        let mut state = RichEditorState {
+            editor_focused: true,
+            ..Default::default()
+        };
+        let data = "data:image/png;base64,AAAA";
+        let mut input = egui::RawInput {
+            events: vec![Event::Paste(data.to_owned())],
+            ..Default::default()
+        };
+        handle_paste_input(&mut input, &mut doc, &mut state);
+        assert_eq!(doc.images.len(), 1);
+        assert_eq!(doc.images[0].source, data);
+        assert!(input.events.is_empty());
+        assert_eq!(doc.text, "hello");
+    }
+
+    #[test]
+    fn pressed_enter_does_not_continue_link_on_next_line() {
+        let mut doc = RichDoc::from_plain("link");
+        doc.links.push(LinkRange {
+            start: 0,
+            end: 4,
+            url: "https://example.com".to_owned(),
+        });
+        let mut state = RichEditorState::default();
+
+        let old = doc.text.clone();
+        doc.text = "link\n".to_owned();
+        doc.handle_text_change(&old, &mut state);
+        assert_eq!(doc.links.len(), 1);
+        assert_eq!(doc.links[0].end, 4);
+
+        let old = doc.text.clone();
+        doc.text = "link\nnext".to_owned();
+        doc.handle_text_change(&old, &mut state);
+        assert_eq!(doc.links.len(), 1);
+        assert_eq!(doc.links[0].end, 4);
     }
 
     #[test]

@@ -86,8 +86,9 @@ Implemented without external editor crates in `src/rich_text.rs`:
 - Toolbar buttons: Bold, Italic, inline code, H1, H2, Bulleted list, Numbered list, Quote, Link, Image. Active states reflect current selection/line.
 - Inline style toggles operate on selected text; with a collapsed cursor they toggle the current word, or set a pending style for the next inserted characters.
 - Text edits update style ranges, block kinds (newlines split/merge lines), and link ranges through a character-level prefix/suffix diff in `RichDoc::handle_text_change`.
-- Links: inline panel with text + URL; supports apply/edit/remove, auto-prefixes `https://` when no scheme, renders blue underlined in the editor, follows text edits.
+- Links: inline panel with text + URL; supports apply/edit/remove, auto-prefixes `https://` when no scheme, renders blue underlined in the editor, follows text edits, and opens in the browser when clicked (hand cursor on hover). Pressing Enter at the end of a link ends the link on the new line.
 - Images: inline panel with source + optional alt text; supported sources: local paths (`~/...`, `/...`, `file://...`), `data:image/...;base64,...`, and `http(s)` URLs (downloaded via `curl`). Decoded with the `image` crate (`png`, `jpeg`, `bmp` features) and cached as `TextureHandle`s in `RichEditorState`. Preview gallery below the editor with Remove buttons.
+- Image paste/drop: `KardApp::raw_input_hook` calls `rich_text::handle_paste_input`, which consumes clipboard images via `arboard` (stored as PNG data URIs), image paths/`file://` URIs/data URIs in clipboard text, clipboard file lists, and dropped image files. It also handles image-only Ctrl/Cmd+V (where egui-winit emits no `Event::Paste`) by watching the V key-release while the editor is focused. The Image panel also has a `Paste clipboard` button.
 - Dialog hint copy: "Select text and use the toolbar to format it." No Markdown syntax/UI remains.
 
 ## Data model / state notes
