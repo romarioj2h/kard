@@ -13,6 +13,7 @@ cargo run
 - Create, edit, and delete lists (title + color)
 - Create, edit, and delete cards (title + rich text description + color)
 - Rich text editor for descriptions (bold, italic, inline code, headings, bullet/numbered lists, quotes)
+- Links with inline URL editor and image attachments from local paths, data URIs, or URLs
 - Single-click a card to open its editor
 - Double-click an empty list area to create a card inline by title
 - Drag the board background to scroll horizontally through lists (or drag a card near an edge to auto-scroll)
