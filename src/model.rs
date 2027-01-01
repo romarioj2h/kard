@@ -315,6 +315,7 @@ pub(crate) enum UiAction {
         title: String,
     },
     SelectBoard(BoardId),
+    RequestDeleteBoard(BoardId),
     DeleteBoard(BoardId),
     OpenNewList,
     OpenNewListInline,

@@ -6,6 +6,7 @@ use crate::archive::show_archive_modal;
 use crate::background_picker;
 use crate::board::render_board;
 use crate::board_chrome::{render_header, render_no_board_state};
+use crate::boards::{self, DeleteBoardModalOutcome};
 use crate::data::{self, DataDialogOutcome};
 use crate::dialogs::show_dialog;
 use crate::markdown;
@@ -34,7 +35,8 @@ impl App for KardApp {
             && !self.help_open
             && !self.background_open
             && self.data_dialog.is_none()
-            && !self.easter_open;
+            && !self.easter_open
+            && self.pending_delete_board.is_none();
         let mut scroll_to_focus = self.scroll_to_focus;
         self.scroll_to_focus = false;
         if interactive_board && !ctx.egui_wants_keyboard_input() && self.handle_keyboard(&ctx) {
@@ -129,6 +131,27 @@ impl App for KardApp {
                         self.apply_action(UiAction::ArchiveCard(card));
                     }
                 }
+            }
+        }
+        if let Some(board_id) = self.pending_delete_board {
+            if let Some(title) = self
+                .boards
+                .iter()
+                .find(|board| board.id == board_id)
+                .map(|board| board.title.clone())
+            {
+                match boards::show_delete_board_modal(&ctx, &title) {
+                    DeleteBoardModalOutcome::Keep => {}
+                    DeleteBoardModalOutcome::Cancel => {
+                        self.pending_delete_board = None;
+                    }
+                    DeleteBoardModalOutcome::Confirm => {
+                        self.pending_delete_board = None;
+                        self.apply_action(UiAction::DeleteBoard(board_id));
+                    }
+                }
+            } else {
+                self.pending_delete_board = None;
             }
         }
         if self.archive_open {

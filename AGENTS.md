@@ -102,8 +102,8 @@ The app follows the Malbec-inspired Tailwind-style look (ported from `/home/roma
   - Dragging a card near the left/right board edge auto-scrolls.
 - **Lists**: colored dot, title, pencil/X icon buttons, scrollable card area, flat `Add a card` button; deleting a list archives all its cards.
 - **Cards**: white or colored background, focus blue ring, soft shadow, context menu, hover highlight, drag ghost.
-- **Sidebar**: dark collapsible rail; `BOARDS` items select boards and show a hover `X` delete button; `Create new board` opens an inline input (Enter/blur creates, Esc cancels; empty title cancels); collapsed rail shows initial letters and expands on create; bottom Data section opens export/import path dialogs; logo click 5 times opens goat easter egg.
-- **Boards**: each board owns its lists/cards, background, title, and archive view; deleting a board removes its lists/cards and archived cards; deleting the last board leaves no active board and shows the no-board state; creating a board selects it.
+- **Sidebar**: dark collapsible rail; `BOARDS` items select boards and show a hover `X` delete button that opens a confirmation modal (board name + permanent-delete warning; Cancel/Esc/backdrop closes, Delete board confirms); `Create new board` opens an inline input (Enter/blur creates, Esc cancels; empty title cancels); collapsed rail shows initial letters and expands on create; bottom Data section opens export/import path dialogs; logo click 5 times opens goat easter egg.
+- **Boards**: each board owns its lists/cards, background, title, and archive view; `UiAction::RequestDeleteBoard` opens the confirm modal and only `UiAction::DeleteBoard` performs deletion; deleting a board removes its lists/cards and archived cards; deleting the last board leaves no active board and shows the no-board state; creating a board selects it.
 - **Header**: editable board title, Archive (current board count), Background picker for the current board (solid presets/custom hex/gradient presets/remove), Shortcuts help button.
 - **Card editor**: centered modal with Markdown source + preview, color picker, and an Archive button in edit mode.
 

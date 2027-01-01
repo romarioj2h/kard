@@ -330,6 +330,48 @@ pub(crate) fn danger_soft_button(
     enabled && response.clicked()
 }
 
+pub(crate) fn danger_button(ui: &mut Ui, id: Id, rect: Rect, label: &str, enabled: bool) -> bool {
+    let response = ui.interact(rect, id, Sense::click());
+    let response = if enabled {
+        response.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        response
+    };
+    let hover =
+        ui.ctx()
+            .animate_bool_with_time(id.with("hover"), enabled && response.hovered(), 0.1);
+    let pressed = enabled && response.is_pointer_button_down_on();
+    let fill = if !enabled {
+        FIELD_SOFT
+    } else if pressed {
+        mix(DANGER, INK, 0.25)
+    } else {
+        mix(DANGER, INK, hover * 0.15)
+    };
+    let text_color = if enabled { WHITE } else { FAINT };
+    let painter = ui.painter();
+    if enabled && hover > 0.0 {
+        painter.add(
+            Shadow {
+                offset: [0, 3],
+                blur: 12,
+                spread: 0,
+                color: alpha(DANGER, (hover * 52.0).round() as u8),
+            }
+            .as_shape(rect, 8.0),
+        );
+    }
+    painter.rect_filled(rect, 8.0, fill);
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        semibold(12.5),
+        text_color,
+    );
+    enabled && response.clicked()
+}
+
 fn blue_soft() -> Color32 {
     Color32::from_rgb(0xDB, 0xEA, 0xFE)
 }

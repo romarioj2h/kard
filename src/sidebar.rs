@@ -69,7 +69,9 @@ pub(crate) fn render_sidebar(
                 if let Some(item_action) = sidebar_board_item(ui, board, active, *collapsed) {
                     match item_action {
                         BoardItemAction::Select => actions.push(UiAction::SelectBoard(board.id)),
-                        BoardItemAction::Delete => actions.push(UiAction::DeleteBoard(board.id)),
+                        BoardItemAction::Delete => {
+                            actions.push(UiAction::RequestDeleteBoard(board.id))
+                        }
                     }
                 }
             }

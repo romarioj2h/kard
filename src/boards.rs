@@ -1,7 +1,21 @@
+use eframe::egui::{
+    self, Align, Context, Frame, Id, Layout, Margin, RichText, Sense, Stroke, vec2,
+};
+
 use crate::app::KardApp;
 use crate::model::*;
+use crate::theme::*;
+use crate::widgets::{danger_button, pill_button};
 
 impl KardApp {
+    pub(crate) fn request_delete_board(&mut self, id: BoardId) {
+        if self.board_index(id).is_some() {
+            self.pending_delete_board = Some(id);
+            self.inline_edit = None;
+            self.dialog = None;
+        }
+    }
+
     pub(crate) fn board_index(&self, id: BoardId) -> Option<usize> {
         self.boards.iter().position(|board| board.id == id)
     }
@@ -132,6 +146,7 @@ impl KardApp {
         self.help_open = false;
         self.creating_board = None;
         self.new_board_focus = false;
+        self.pending_delete_board = None;
         self.dirty = true;
     }
 
@@ -147,6 +162,7 @@ impl KardApp {
         self.help_open = false;
         self.creating_board = None;
         self.new_board_focus = false;
+        self.pending_delete_board = None;
         self.focus_first_in_current_board();
         self.scroll_to_focus = true;
         self.dirty = true;
@@ -178,6 +194,9 @@ impl KardApp {
         }
         self.creating_board = None;
         self.new_board_focus = false;
+        if self.pending_delete_board == Some(id) {
+            self.pending_delete_board = None;
+        }
         self.dirty = true;
     }
 
@@ -191,4 +210,78 @@ impl KardApp {
         let id = self.boards[next as usize].id;
         self.select_board(id);
     }
+}
+
+pub(crate) enum DeleteBoardModalOutcome {
+    Keep,
+    Cancel,
+    Confirm,
+}
+
+pub(crate) fn show_delete_board_modal(ctx: &Context, board_title: &str) -> DeleteBoardModalOutcome {
+    let viewport = ctx.content_rect();
+    let width = (viewport.width() - 48.0).clamp(300.0, 440.0);
+    let mut outcome = DeleteBoardModalOutcome::Keep;
+    let modal = egui::Modal::new(Id::new("confirm_delete_board"))
+        .frame(
+            Frame::new()
+                .fill(CARD)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(12)
+                .inner_margin(Margin::same(24))
+                .shadow(soft_shadow(38)),
+        )
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            ui.label(
+                RichText::new("Delete board?")
+                    .font(semibold(18.0))
+                    .color(INK),
+            );
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new(format!(
+                    "\"{board_title}\" and all of its lists, cards, and archived cards will be permanently deleted."
+                ))
+                .font(regular(13.5))
+                .color(INK),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("This cannot be undone.")
+                    .font(regular(12.5))
+                    .color(MUTED),
+            );
+            ui.add_space(20.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let (delete_rect, _) = ui.allocate_exact_size(vec2(120.0, 38.0), Sense::hover());
+                    if danger_button(
+                        ui,
+                        Id::new("confirm_delete_board_delete"),
+                        delete_rect,
+                        "Delete board",
+                        true,
+                    ) {
+                        outcome = DeleteBoardModalOutcome::Confirm;
+                    }
+                    ui.add_space(6.0);
+                    let (cancel_rect, _) = ui.allocate_exact_size(vec2(88.0, 38.0), Sense::hover());
+                    if pill_button(
+                        ui,
+                        Id::new("confirm_delete_board_cancel"),
+                        cancel_rect,
+                        "Cancel",
+                        false,
+                        true,
+                    ) {
+                        outcome = DeleteBoardModalOutcome::Cancel;
+                    }
+                });
+            });
+        });
+    if modal.should_close() {
+        return DeleteBoardModalOutcome::Cancel;
+    }
+    outcome
 }

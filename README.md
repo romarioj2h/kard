@@ -31,8 +31,10 @@ cargo test --offline
 
 - Malbec-inspired interface: dark collapsible sidebar, white top bar, gray canvas,
   rounded gray lists, white/colored cards, and blue primary actions.
-- Sidebar **Boards** list: click a board to switch, hover and click `X` to delete,
-  or use **Create new board** for an inline board-name input.
+- Sidebar **Boards** list: click a board to switch, hover and click `X` to request
+  deletion (a confirmation modal shows the board name and warns that its lists,
+  cards, and archived cards will be permanently deleted), or use **Create new board**
+  for an inline board-name input.
 - Board list scrolls when there are many boards; active board is highlighted in blue.
 - Sidebar collapses to an icon rail and expands again.
 - Sidebar **Data** actions export/import a JSON backup file.

@@ -216,6 +216,7 @@ impl KardApp {
         self.scroll_to_focus = false;
         self.creating_board = None;
         self.new_board_focus = false;
+        self.pending_delete_board = None;
         self.normalize_focus();
         self.dirty = true;
         self.archive_dirty = true;

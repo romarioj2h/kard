@@ -223,6 +223,22 @@ fn create_select_switch_and_delete_boards() {
 }
 
 #[test]
+fn deleting_a_board_requires_confirmation_request() {
+    let mut app = KardApp::seeded();
+    let first = app.current_board_id.unwrap();
+    app.apply_action(UiAction::RequestDeleteBoard(first));
+    assert_eq!(app.pending_delete_board, Some(first));
+    assert_eq!(app.boards.len(), 1);
+
+    app.apply_action(UiAction::RequestDeleteBoard(BoardId(9999)));
+    assert_eq!(app.pending_delete_board, Some(first));
+
+    app.apply_action(UiAction::DeleteBoard(first));
+    assert!(app.boards.is_empty());
+    assert_eq!(app.pending_delete_board, None);
+}
+
+#[test]
 fn ctrl_arrow_keys_switch_boards() {
     let mut app = KardApp::seeded();
     let first = app.current_board_id.unwrap();

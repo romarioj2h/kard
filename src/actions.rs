@@ -30,6 +30,9 @@ impl KardApp {
             UiAction::SelectBoard(id) => {
                 self.select_board(id);
             }
+            UiAction::RequestDeleteBoard(id) => {
+                self.request_delete_board(id);
+            }
             UiAction::DeleteBoard(id) => {
                 self.delete_board(id);
             }

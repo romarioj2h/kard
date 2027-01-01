@@ -33,6 +33,7 @@ pub(crate) struct KardApp {
     pub(crate) scroll_to_focus: bool,
     pub(crate) creating_board: Option<String>,
     pub(crate) new_board_focus: bool,
+    pub(crate) pending_delete_board: Option<BoardId>,
 }
 
 impl KardApp {
@@ -168,6 +169,7 @@ impl KardApp {
             scroll_to_focus: false,
             creating_board: None,
             new_board_focus: false,
+            pending_delete_board: None,
         }
     }
 
@@ -242,6 +244,7 @@ impl KardApp {
             scroll_to_focus: false,
             creating_board: None,
             new_board_focus: false,
+            pending_delete_board: None,
         };
         let board_id = BoardId(app.next_id);
         app.next_id += 1;

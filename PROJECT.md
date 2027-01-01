@@ -35,7 +35,7 @@ create a trello like app with the following features:
 - double click in list (out of a card) to create a new card, inline just the title
 - drag with mouse should scroll through lists
 - rename the project to Kard
-- collapsible sidebar with board navigation (select, create inline, delete), collapse/expand, and data actions
+- collapsible sidebar with board navigation (select, create inline, delete with confirmation modal), collapse/expand, and data actions
 - editable board title in the top bar
 - Ctrl+ArrowUp / Ctrl+ArrowDown cycles between boards
 - per-board solid/gradient background and per-board archive
