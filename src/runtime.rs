@@ -5,7 +5,7 @@ use crate::app::KardApp;
 use crate::archive::show_archive_modal;
 use crate::background_picker;
 use crate::board::render_board;
-use crate::board_chrome::render_header;
+use crate::board_chrome::{render_header, render_no_board_state};
 use crate::data::{self, DataDialogOutcome};
 use crate::dialogs::show_dialog;
 use crate::markdown;
@@ -59,41 +59,56 @@ impl App for KardApp {
                 render_sidebar(
                     ui,
                     &mut self.sidebar_collapsed,
-                    &self.lists,
-                    self.focus,
+                    &self.boards,
+                    self.current_board_id,
                     &mut actions,
                     &mut self.logo_clicks,
                     &mut self.logo_last_click,
+                    &mut self.creating_board,
+                    &mut self.new_board_focus,
                 );
             });
 
-        Panel::top("workspace_header")
-            .resizable(false)
-            .show_separator_line(true)
-            .frame(Frame::new().fill(CARD).inner_margin(Margin {
-                left: 20,
-                right: 16,
-                top: 10,
-                bottom: 10,
-            }))
-            .show(ui, |ui| {
-                if render_header(ui, &mut self.title, self.archive.len(), &mut actions) {
-                    self.dirty = true;
-                }
-            });
+        if let Some(board_idx) = self.current_board_index() {
+            let archive_count = self.archived_count_for_current_board();
+            Panel::top("workspace_header")
+                .resizable(false)
+                .show_separator_line(true)
+                .frame(Frame::new().fill(CARD).inner_margin(Margin {
+                    left: 20,
+                    right: 16,
+                    top: 10,
+                    bottom: 10,
+                }))
+                .show(ui, |ui| {
+                    if render_header(
+                        ui,
+                        &mut self.boards[board_idx].title,
+                        archive_count,
+                        &mut actions,
+                    ) {
+                        self.dirty = true;
+                    }
+                });
+        }
 
         CentralPanel::default()
             .frame(Frame::new().fill(BG))
             .show(ui, |ui| {
-                render_board(
-                    ui,
-                    &self.lists,
-                    self.background.as_ref(),
-                    self.focus,
-                    &mut actions,
-                    &mut inline_edit,
-                    scroll_to_focus,
-                );
+                if let Some(board_idx) = self.current_board_index() {
+                    render_board(
+                        ui,
+                        &self.boards[board_idx].lists,
+                        self.boards[board_idx].background.as_ref(),
+                        self.focus,
+                        &mut actions,
+                        &mut inline_edit,
+                        scroll_to_focus,
+                    );
+                } else {
+                    let height = ui.available_height().max(180.0);
+                    render_no_board_state(ui, &mut actions, height);
+                }
             });
 
         self.inline_edit = inline_edit;
@@ -117,22 +132,28 @@ impl App for KardApp {
             }
         }
         if self.archive_open {
-            if let Some(action) = show_archive_modal(&ctx, &self.archive, &mut self.archive_editor)
+            let visible_archive = self.archived_for_current_board();
+            if let Some(action) =
+                show_archive_modal(&ctx, &visible_archive, &mut self.archive_editor)
             {
                 self.apply_action(action);
             }
         }
         if self.background_open {
-            let outcome = background_picker::show_background_picker(
-                &ctx,
-                &mut self.background,
-                &mut self.background_tab,
-                &mut self.background_custom_color,
-            );
-            if outcome.changed {
-                self.dirty = true;
-            }
-            if outcome.close {
+            if let Some(board_idx) = self.current_board_index() {
+                let outcome = background_picker::show_background_picker(
+                    &ctx,
+                    &mut self.boards[board_idx].background,
+                    &mut self.background_tab,
+                    &mut self.background_custom_color,
+                );
+                if outcome.changed {
+                    self.dirty = true;
+                }
+                if outcome.close {
+                    self.background_open = false;
+                }
+            } else {
                 self.background_open = false;
             }
         }

@@ -31,11 +31,24 @@ cargo test --offline
 
 - Malbec-inspired interface: dark collapsible sidebar, white top bar, gray canvas,
   rounded gray lists, white/colored cards, and blue primary actions.
-- Sidebar shows all lists; click a list to focus/scroll to it in the board.
+- Sidebar **Boards** list: click a board to switch, hover and click `X` to delete,
+  or use **Create new board** for an inline board-name input.
+- Board list scrolls when there are many boards; active board is highlighted in blue.
 - Sidebar collapses to an icon rail and expands again.
 - Sidebar **Data** actions export/import a JSON backup file.
 - Click the sidebar logo 5 times for a small goat easter egg.
-- Editable workspace title in the top bar.
+- Editable board title in the top bar.
+- `Ctrl+ArrowUp` / `Ctrl+ArrowDown` cycle to the previous/next board (wrapping).
+- Deleting the last board shows a "No board selected" state with a create-board action.
+
+### Boards
+
+- Create, select, rename, and delete boards; each board has its own lists, cards,
+  background, and archive view.
+- Empty boards show an empty-state illustration and a create-first-list button.
+- Existing single-board state and backups migrate automatically into one board.
+- Export/import JSON backups contain all boards and the active board selection
+  (legacy version-1 exports are also importable).
 
 ### Board
 
@@ -50,7 +63,7 @@ cargo test --offline
   or use the card context menu's Move left / Move right.
 - Drag the board background to scroll horizontally through lists.
 - Dragging a card near the left/right board edge auto-scrolls.
-- Board background picker: 18 solid presets, custom hex color, 8 gradient presets,
+- Per-board background picker: 18 solid presets, custom hex color, 8 gradient presets,
   and remove-background action.
 - Context menus:
   - Card: Edit, Edit title, color selector (9 palette swatches), Move left, Move right, Archive, Delete.
@@ -79,7 +92,7 @@ cargo test --offline
 
 - Archive cards from the card context menu, the card editor, or `Delete` on a focused card.
 - Header **Archive** button (with count) opens the Archive view.
-- Archive view shows archived cards with title, source list, archived date, color, and rendered Markdown preview, sorted newest first.
+- Archive view shows the current board's archived cards with title, source list, archived date, color, and rendered Markdown preview, sorted newest first.
 - Supports **Restore** (fresh card ID, back to original list; falls back to another/fresh list if the original list was deleted) and **Delete forever**.
 
 ### Keyboard shortcuts
@@ -90,22 +103,24 @@ cargo test --offline
 - Shift+Enter creates a card inline in the focused list.
 - Delete archives the focused card.
 - `?` (Shift + ?) toggles the keyboard shortcut help overlay.
+- Ctrl+ArrowUp / Ctrl+ArrowDown switch to the previous/next board.
 - Esc saves edits (cancels when creating a new card/list) or closes overlays/modals.
 - Ctrl+Enter saves any dialog.
 
 ### Data export / import
 
-- **Export data** writes a pretty-printed JSON backup containing workspace title,
-  background, lists, cards, archive, and `next_id` (versioned bundle).
-- **Import data** validates and loads a backup through the same path dialog.
+- **Export data** writes a pretty-printed JSON backup (version 2) containing all
+  boards (title, background, lists, cards), active board ID, archive, and `next_id`.
+- **Import data** validates and loads version 1 or 2 backups through the same path dialog;
+  version-1 single-board backups migrate automatically.
 - Paths accept `~/...` expansion and absolute/relative paths.
 
 ### Persistence
 
 Data is stored under the platform app data directory, on Linux typically `~/.local/share/kard/` (or `$XDG_DATA_HOME/kard/`):
 
-- `state.json` — workspace title, background, lists, cards, descriptions, colors, ordering, and `next_id`.
-- `archive.json` — archived cards, including source list metadata and archived timestamps.
+- `state.json` — boards (title, background, nested lists/cards), active board ID, descriptions, colors, ordering, and `next_id`.
+- `archive.json` — archived cards, including source board/list metadata and archived timestamps.
 - `images/` — pasted/imported image files referenced from Markdown descriptions.
 - `state.json.bak` / `archive.json.bak` — previous valid backups.
 
@@ -113,7 +128,7 @@ Persistence is hardened with:
 
 - Synced temporary-file writes + atomic rename.
 - Backup rotation and automatic recovery (and primary repair) from `.bak` if the primary file is corrupt or missing.
-- Versioned JSON schema checks, duplicate-ID cleanup, and `next_id` repair on load.
+- Versioned JSON schema checks, duplicate-ID cleanup, `next_id` repair on load, and automatic migration of legacy single-board state (v1/v2) into a board.
 - Automatic save after committed changes and again on exit if dirty.
 - Missing or invalid state falls back to the seeded board.
 

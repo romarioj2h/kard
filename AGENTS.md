@@ -4,7 +4,7 @@ Guidance for AI coding agents working in this repository.
 
 ## Project overview
 
-**Kard** is a small Trello-like desktop app written in Rust with `eframe` / `egui` (version `0.35.0`). It intentionally has no "boards" concept: the app opens directly onto a horizontal collection of lists containing cards.
+**Kard** is a small Trello-like desktop app written in Rust with `eframe` / `egui` (version `0.35.0`). It supports multiple boards (managed from the collapsible sidebar), each with its own lists, cards, background, and archive view.
 
 Core requirements are tracked in `PROJECT.md`; user-facing docs are in `README.md`.
 
@@ -27,18 +27,20 @@ cargo build --release --offline   # release binary at target/release/kard
 
 - `src/main.rs`
   - Module declarations and `main()` (native window `Kard — Lists & Cards`, app id `kard`, embedded/window app icon).
-- `src/model.rs` — `PaletteColor`, list/card/archive/persistence models, focus, dialog/action enums, `normalize_title`.
-- `src/app.rs` — `KardApp` state, persistence load/save, seed data, focus lookup, `Drop` save.
-- `src/actions.rs` — `UiAction` dispatch, card/list deletion (archiving list cards), moving/reordering, inline title commits, dialog saves.
-- `src/archive.rs` — archive actions and centered Archive modal (`show_archive_modal`, `render_archived_card`) with restore and permanent delete.
-- `src/input.rs` — keyboard navigation, help/Delete/Shift+Enter shortcuts, and editor-opening helpers.
+- `src/model.rs` — `BoardId`/`ListId`/`CardId`, `Board`, `PaletteColor`, list/card/archive/persistence models, focus, dialog/action enums, `normalize_title`.
+- `src/app.rs` — `KardApp` state, persistence load/save, legacy v1/v2 single-board migration, seed data, `Drop` save.
+- `src/boards.rs` — board accessors (`current_board`, `current_lists`, archive counts), focus normalization, board create/select/delete/switch helpers.
+- `src/actions.rs` — `UiAction` dispatch and transient state transitions.
+- `src/actions_edit.rs` — card/list deletion (archiving list cards), moving/reordering, inline title commits, dialog saves.
+- `src/archive.rs` — archive actions (per-board `board_id`) and centered Archive modal (`show_archive_modal`, `render_archived_card`) with restore and permanent delete.
+- `src/input.rs` — keyboard navigation, Ctrl+ArrowUp/Down board switching, help/Delete/Shift+Enter shortcuts, and editor-opening helpers.
 - `src/runtime.rs` — `eframe::App` implementation, sidebar/header/board panel layout, overlay orchestration, global style overrides.
-- `src/sidebar.rs` — collapsible dark sidebar with list navigation, logo easter-egg click counter, and data actions.
-- `src/board.rs`, `src/board_chrome.rs` — board layout/background painting, drag-and-drop targets/reordering, top header, empty state painting.
+- `src/sidebar.rs`, `src/sidebar_boards.rs` — collapsible dark sidebar with boards navigation, inline board creation, logo easter-egg click counter, and data actions.
+- `src/board.rs`, `src/board_chrome.rs` — board layout/background painting, drag-and-drop targets/reordering, top header, empty/no-board state painting.
 - `src/add_list.rs` — inline "Add another list" block.
 - `src/list.rs`, `src/card.rs` — list contents, inline new card, card rendering, context menus, drag ghost.
 - `src/background.rs`, `src/background_picker.rs` — solid/gradient background parsing, gradient mesh painting, and top-right background picker.
-- `src/data.rs` — versioned JSON export/import bundle, data dialog, date helpers.
+- `src/data.rs` — versioned JSON export/import bundle (all boards; legacy v1 import), data dialog, date helpers.
 - `src/overlays.rs` — keyboard shortcuts help modal and goat easter egg modal.
 - `src/dialogs.rs`, `src/dialog_form.rs` — centered create/edit list and card modals, color picker, title/description form.
 - `src/widgets.rs` — pill/primary/soft/danger/toolbar/icon buttons and icon drawing dispatch.
@@ -67,8 +69,8 @@ The app follows the Malbec-inspired Tailwind-style look (ported from `/home/roma
 - Blue accent (`ACCENT` `#2563EB`) for primary actions, focus rings, active sidebar item, links/icons; Tailwind-style card colors (red/orange/yellow/green/teal/blue/purple/pink soft backgrounds with 400-shade accents; Slate is "None"/white).
 - Rounded corners (cards/lists/buttons ~8 px, modals ~12 px) and soft shadows (`soft_shadow`).
 - Inter fonts everywhere via `theme::regular/medium/semibold/bold`; do not fall back to default egui typography for custom-painted text.
-- Collapsible left sidebar (`64 px` collapsed / `256 px` expanded) with logo, `LISTS` navigation, and bottom `DATA` export/import actions.
-- Top header (white, ~56 px) with editable workspace title on the left and `Archive`, `Background`, and `Shortcuts` toolbar buttons on the right.
+- Collapsible left sidebar (`64 px` collapsed / `256 px` expanded) with logo, `BOARDS` navigation (select, hover-delete `X`, inline `Create new board`), and bottom `DATA` export/import actions.
+- Top header (white, ~56 px) with editable board title on the left and `Archive` (current board count), `Background`, and `Shortcuts` toolbar buttons on the right. Hidden when no board is selected; the main area shows a "No board selected" state.
 - Board area below header uses the selected solid/gradient background or gray-50; lists are gray-100 columns (~288 px wide) with a colored list dot/title, X/pencil icons, scrollable cards, and flat `Add a card` button; `Add another list` block sits at the end.
 - Card list view shows **only card titles** — descriptions are edited in the modal only. Do not reintroduce description previews on the board.
 - Card edit/archive/help/data dialogs are centered white modals with subtle borders/shadows; the Markdown editor remains the description editor.
@@ -90,6 +92,7 @@ The app follows the Malbec-inspired Tailwind-style look (ported from `/home/roma
   - Shift+Enter creates a new inline card in the focused list.
   - Delete archives the focused card.
   - `?` (Shift + ?) toggles the keyboard shortcuts help modal.
+  - Ctrl+ArrowUp / Ctrl+ArrowDown switch to the previous/next board (wrapping).
 - **Context menus**:
   - Card: Edit, Edit title, color selector (9 palette swatches), Move left, Move right, Archive, Delete.
   - List header title: Edit list, Edit title, Add card, Delete list.
@@ -99,8 +102,9 @@ The app follows the Malbec-inspired Tailwind-style look (ported from `/home/roma
   - Dragging a card near the left/right board edge auto-scrolls.
 - **Lists**: colored dot, title, pencil/X icon buttons, scrollable card area, flat `Add a card` button; deleting a list archives all its cards.
 - **Cards**: white or colored background, focus blue ring, soft shadow, context menu, hover highlight, drag ghost.
-- **Sidebar**: dark collapsible rail; list items focus/scroll lists; bottom Data section opens export/import path dialogs; logo click 5 times opens goat easter egg.
-- **Header**: editable workspace title, Archive (with count), Background picker (solid presets/custom hex/gradient presets/remove), Shortcuts help button.
+- **Sidebar**: dark collapsible rail; `BOARDS` items select boards and show a hover `X` delete button; `Create new board` opens an inline input (Enter/blur creates, Esc cancels; empty title cancels); collapsed rail shows initial letters and expands on create; bottom Data section opens export/import path dialogs; logo click 5 times opens goat easter egg.
+- **Boards**: each board owns its lists/cards, background, title, and archive view; deleting a board removes its lists/cards and archived cards; deleting the last board leaves no active board and shows the no-board state; creating a board selects it.
+- **Header**: editable board title, Archive (current board count), Background picker for the current board (solid presets/custom hex/gradient presets/remove), Shortcuts help button.
 - **Card editor**: centered modal with Markdown source + preview, color picker, and an Archive button in edit mode.
 
 ## Markdown editor
@@ -117,13 +121,13 @@ Implemented without external Markdown/editor crates in `src/markdown.rs` and `sr
 
 ## Data model / state notes
 
-- IDs are monotonic `u64` wrappers `ListId` / `CardId`; next ID is `next_id` in `KardApp`.
-- Seed data is created in `KardApp::seeded()` (3 lists, 4 cards, including sample Markdown formatting).
-- **Persistence**: `src/storage.rs` resolves the app data dir (`$XDG_DATA_HOME/kard` or `~/.local/share/kard` on Linux, `Application Support/kard` on macOS, `%APPDATA%/kard` on Windows). `KardApp` saves workspace title, background, lists, cards, descriptions, colors, ordering, and `next_id` as versioned JSON (state version 2; v1 loads with defaults) to `state.json`, using a synced temp file + atomic rename, keeping the previous valid state in `state.json.bak`. On load, a corrupt/missing primary recovers from the backup and repairs the primary; otherwise it falls back to `KardApp::seeded()`. Loaded IDs are de-duplicated and `next_id` is repaired if needed. State is saved whenever `KardApp.dirty` is set and again in `Drop` if dirty. Transient UI state (focus, inline edits, open dialogs, sidebar collapsed, picker tab, editor state) is not persisted.
-- **Archive**: stored separately in `archive.json` (version 2 adds `archived_at` Unix seconds; v1 loads with 0). Archived cards keep source list metadata and are restored with a fresh ID.
-- **Export/import**: `src/data.rs` defines a version-1 `ExportBundle` JSON (`exported_at` + `data` with title, background, next_id, lists, archived_cards), written via `storage::atomic_write`; import validates version and repairs duplicate/zero IDs. Paths support `~/` expansion.
+- IDs are monotonic `u64` wrappers `BoardId` / `ListId` / `CardId` sharing `next_id`; active board is `current_board_id: Option<BoardId>`. `KardApp::current_board()` / `current_lists()` scope list/card operations to the active board.
+- Seed data is created in `KardApp::seeded()` (one "My Board" board with 3 lists and 4 cards, including sample Markdown formatting).
+- **Persistence**: `src/storage.rs` resolves the app data dir (`$XDG_DATA_HOME/kard` or `~/.local/share/kard` on Linux, `Application Support/kard` on macOS, `%APPDATA%/kard` on Windows). `KardApp` saves boards (title, background, nested lists/cards), active board ID, descriptions, colors, ordering, and `next_id` as versioned JSON (state version 3; v1/v2 flat states migrate into a single board) to `state.json`, using a synced temp file + atomic rename, keeping the previous valid state in `state.json.bak`. On load, a corrupt/missing primary recovers from the backup and repairs the primary; otherwise it falls back to `KardApp::seeded()`. Loaded IDs are de-duplicated and `next_id` is repaired if needed. State is saved whenever `KardApp.dirty` is set and again in `Drop` if dirty. Transient UI state (focus, inline edits, creating board draft, open dialogs, sidebar collapsed, picker tab, editor state) is not persisted.
+- **Archive**: stored separately in `archive.json` (version 3 adds `board_id`; v1/v2 load with `board_id: None`, assigned to the first board on startup). Archived cards keep source board/list metadata, the archive view filters to the current board, and restoring targets the original board/list (or falls back to current/first board, fresh list/board if needed) with a fresh ID.
+- **Export/import**: `src/data.rs` defines an `ExportBundle` JSON (version 2: `exported_at` + `data` with boards, current_board_id, next_id, archived_cards; legacy v1 flat single-board exports are still importable), written via `storage::atomic_write`; import validates version, migrates v1, and repairs duplicate/zero IDs and archive board references. Paths support `~/` expansion.
 - Pasted images are stored persistently under `<app data dir>/kard/images/` (not the ephemeral cache) and referenced from Markdown descriptions as `~/...` paths.
-- Archived cards are stored separately in `<app data dir>/kard/archive.json` (with `archive.json.bak` backup) via `storage::archive_path()`. Each archived card keeps its title, description, color, and source list metadata; restoring appends it to its original list (or another/fresh list if that list was deleted) with a fresh ID, and permanent delete removes it from the archive file.
+- Archived cards are stored separately in `<app data dir>/kard/archive.json` (with `archive.json.bak` backup) via `storage::archive_path()`. Each archived card keeps its title, description, color, source board/list metadata; restoring appends it to its original list (or another/fresh list/board if deleted) with a fresh ID, and permanent delete removes it from the archive file.
 - Actions flow through `UiAction` collected during immediate-mode rendering, applied after rendering via `KardApp::apply_action` (keeps borrows simple). Follow this pattern when adding interactions.
 - Text input uses explicit `Id`s via `ui.make_persistent_id(...)`.
 
@@ -140,7 +144,7 @@ Implemented without external Markdown/editor crates in `src/markdown.rs` and `sr
 ## Testing conventions
 
 - Run `cargo test --offline` before committing.
-- Existing tests cover keyboard navigation, Enter-to-edit, inline card creation, moving/deleting/editing actions, card color updates, Markdown image extraction, inline link ranges, image paste detection, base64 handling, Markdown editor preview rendering, persistence round-trips/backup recovery, archive round-trip/restore, Shift+Enter/Delete/? shortcuts, drag-before reordering, list-delete archiving, export/import round-trip and validation, background hex parsing/date formatting.
+- Existing tests cover keyboard navigation, Enter-to-edit, inline card creation, moving/deleting/editing actions, card color updates, Markdown image extraction, inline link ranges, image paste detection, base64 handling, Markdown editor preview rendering, persistence round-trips/backup recovery, archive round-trip/restore, Shift+Enter/Delete/?/Ctrl+Arrow shortcuts, drag-before reordering, list-delete archiving, board create/select/switch/delete and per-board archives/backgrounds, legacy state/export migration, multi-board state round-trip, export/import round-trip and validation, background hex parsing/date formatting.
 - When changing model/action logic, add or update unit tests (in `src/tests.rs` or a module's `#[cfg(test)] mod tests`) rather than relying only on manual UI checks.
 
 ## Git

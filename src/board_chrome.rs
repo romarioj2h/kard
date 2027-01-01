@@ -31,7 +31,7 @@ pub(crate) fn render_header(
             changed = true;
         }
         if response.lost_focus() && title.trim().is_empty() {
-            *title = default_workspace_title();
+            *title = default_board_title();
             changed = true;
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -68,6 +68,42 @@ pub(crate) fn render_header(
         });
     });
     changed
+}
+
+pub(crate) fn render_no_board_state(ui: &mut Ui, actions: &mut Vec<UiAction>, height: f32) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let cx = rect.center().x;
+    let block_h = 270.0;
+    let top = rect.top() + ((height - block_h) * 0.5).max(0.0) - 6.0;
+    {
+        let painter = ui.painter_at(rect);
+        paint_board_illustration(&painter, pos2(cx, top + 68.0));
+        painter.text(
+            pos2(cx, top + 160.0),
+            Align2::CENTER_CENTER,
+            "No board selected",
+            semibold(20.0),
+            INK,
+        );
+        painter.text(
+            pos2(cx, top + 188.0),
+            Align2::CENTER_CENTER,
+            "Create a board in the sidebar to get started.",
+            regular(13.5),
+            MUTED,
+        );
+    }
+    let cta_rect = Rect::from_center_size(pos2(cx, top + 236.0), vec2(190.0, 40.0));
+    if coral_button(
+        ui,
+        ui.make_persistent_id("no_board_new_board"),
+        cta_rect,
+        "Create new board",
+        true,
+    ) {
+        actions.push(UiAction::StartNewBoard);
+    }
 }
 
 pub(crate) fn render_empty_state(ui: &mut Ui, actions: &mut Vec<UiAction>, height: f32) {

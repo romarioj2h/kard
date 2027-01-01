@@ -4,17 +4,22 @@ use eframe::egui::{
 
 use crate::board_chrome::paint_tracked;
 use crate::model::*;
+use crate::sidebar_boards::{
+    BoardItemAction, render_board_creation, sidebar_board_item, sidebar_create_board_button,
+};
 use crate::theme::*;
 use crate::widgets::{IconKind, paint_icon_kind};
 
 pub(crate) fn render_sidebar(
     ui: &mut Ui,
     collapsed: &mut bool,
-    lists: &[List],
-    focus: Focus,
+    boards: &[Board],
+    current_board_id: Option<BoardId>,
     actions: &mut Vec<UiAction>,
     logo_clicks: &mut u32,
     logo_last_click: &mut f64,
+    creating_board: &mut Option<String>,
+    new_board_focus: &mut bool,
 ) {
     let width = ui.available_width();
     let (header_rect, _) = ui.allocate_exact_size(vec2(width, 56.0), Sense::hover());
@@ -33,7 +38,7 @@ pub(crate) fn render_sidebar(
             &ui.painter_at(label_rect),
             Align2::LEFT_CENTER,
             pos2(label_rect.left() + 8.0, label_rect.center().y),
-            "LISTS",
+            "BOARDS",
             semibold(10.0),
             SIDEBAR_MUTED,
             1.2,
@@ -45,28 +50,39 @@ pub(crate) fn render_sidebar(
     let footer_h = if *collapsed { 96.0 } else { 150.0 };
     let scroll_h = (ui.available_height() - footer_h).max(60.0);
     ScrollArea::vertical()
-        .id_salt("sidebar_lists_scroll")
+        .id_salt("sidebar_boards_scroll")
         .max_height(scroll_h)
         .auto_shrink([false, true])
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = vec2(0.0, 4.0);
-            if lists.is_empty() && !*collapsed {
+            if boards.is_empty() && !*collapsed {
                 ui.add_space(4.0);
                 ui.label(
-                    egui::RichText::new("No lists yet")
+                    egui::RichText::new("No boards yet")
                         .font(regular(12.0))
                         .color(SIDEBAR_FAINT),
                 );
             }
-            for list in lists {
-                let active = focus.list == Some(list.id);
-                if sidebar_list_item(ui, list, active, *collapsed) {
-                    actions.push(UiAction::SetFocus {
-                        list: list.id,
-                        card: None,
-                    });
+            for board in boards {
+                let active = current_board_id == Some(board.id);
+                if let Some(item_action) = sidebar_board_item(ui, board, active, *collapsed) {
+                    match item_action {
+                        BoardItemAction::Select => actions.push(UiAction::SelectBoard(board.id)),
+                        BoardItemAction::Delete => actions.push(UiAction::DeleteBoard(board.id)),
+                    }
                 }
+            }
+            ui.add_space(2.0);
+            let mut close_creation = false;
+            if let Some(draft) = creating_board.as_mut() {
+                close_creation = render_board_creation(ui, draft, new_board_focus, actions);
+            } else if sidebar_create_board_button(ui, *collapsed) {
+                actions.push(UiAction::StartNewBoard);
+            }
+            if close_creation {
+                *creating_board = None;
+                *new_board_focus = false;
             }
         });
 
@@ -116,8 +132,6 @@ pub(crate) fn render_sidebar(
             Stroke::new(1.0, SIDEBAR_RAISED),
         );
     });
-
-    // Probe bottom of sidebar after layout to paint data separator? handled by spacing.
 }
 
 fn render_sidebar_header(
@@ -212,66 +226,6 @@ fn render_sidebar_header(
     );
 }
 
-fn sidebar_list_item(ui: &mut Ui, list: &List, active: bool, collapsed: bool) -> bool {
-    let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
-    let response = response.on_hover_cursor(CursorIcon::PointingHand);
-    let response = if collapsed {
-        response.on_hover_text(&list.title)
-    } else {
-        response
-    };
-    let hover = ui.ctx().animate_bool_with_time(
-        response.id.with("hover"),
-        response.hovered() && !active,
-        0.1,
-    );
-    let painter = ui.painter_at(rect);
-    let fill = if active {
-        ACCENT
-    } else if hover > 0.0 {
-        mix(SIDEBAR, SIDEBAR_RAISED, hover)
-    } else {
-        SIDEBAR
-    };
-    painter.rect_filled(rect, 6.0, fill);
-    let text_color = if active {
-        SIDEBAR_TEXT
-    } else {
-        mix(SIDEBAR_MUTED, SIDEBAR_TEXT, hover * 0.7)
-    };
-    if collapsed {
-        let initial = list
-            .title
-            .chars()
-            .next()
-            .map(|c| c.to_uppercase().to_string())
-            .unwrap_or_else(|| "?".to_owned());
-        painter.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            initial,
-            bold(12.0),
-            text_color,
-        );
-    } else {
-        painter.circle_filled(
-            pos2(rect.left() + 16.0, rect.center().y),
-            4.0,
-            list.color.accent(),
-        );
-        let title = truncate_label(&list.title, 24);
-        painter.text(
-            pos2(rect.left() + 28.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            title,
-            medium(13.5),
-            text_color,
-        );
-    }
-    response.clicked()
-}
-
 fn sidebar_data_button(ui: &mut Ui, id: Id, label: &str, icon: IconKind, collapsed: bool) -> bool {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
@@ -307,7 +261,7 @@ fn sidebar_data_button(ui: &mut Ui, id: Id, label: &str, icon: IconKind, collaps
     response.clicked()
 }
 
-fn truncate_label(label: &str, max_chars: usize) -> String {
+pub(crate) fn truncate_label(label: &str, max_chars: usize) -> String {
     if label.chars().count() <= max_chars {
         label.to_owned()
     } else {

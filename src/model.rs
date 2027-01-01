@@ -10,6 +10,10 @@ pub(crate) fn default_workspace_title() -> String {
     "Kard".to_owned()
 }
 
+pub(crate) fn default_board_title() -> String {
+    "Untitled board".to_owned()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub(crate) enum PaletteColor {
     Slate,
@@ -106,6 +110,9 @@ pub(crate) enum Background {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub(crate) struct BoardId(pub(crate) u64);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub(crate) struct ListId(pub(crate) u64);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
@@ -129,23 +136,44 @@ pub(crate) struct List {
     pub(crate) cards: Vec<Card>,
 }
 
-pub(crate) const STATE_VERSION: u32 = 2;
-pub(crate) const ARCHIVE_VERSION: u32 = 2;
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Board {
+    pub(crate) id: BoardId,
+    pub(crate) title: String,
+    #[serde(default)]
+    pub(crate) background: Option<Background>,
+    #[serde(default)]
+    pub(crate) lists: Vec<List>,
+}
+
+pub(crate) const STATE_VERSION: u32 = 3;
+pub(crate) const ARCHIVE_VERSION: u32 = 3;
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct PersistedState {
     pub(crate) version: u32,
-    #[serde(default = "default_workspace_title")]
-    pub(crate) title: String,
-    #[serde(default)]
-    pub(crate) background: Option<Background>,
     pub(crate) next_id: u64,
+    #[serde(default)]
+    pub(crate) current_board_id: Option<BoardId>,
+    #[serde(default)]
+    pub(crate) boards: Vec<Board>,
+    // Legacy single-board fields (state versions 1 and 2).
+    #[serde(
+        default = "default_workspace_title",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub(crate) title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) background: Option<Background>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) lists: Vec<List>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct ArchivedCard {
     pub(crate) id: CardId,
+    #[serde(default)]
+    pub(crate) board_id: Option<BoardId>,
     pub(crate) title: String,
     pub(crate) description: String,
     pub(crate) color: PaletteColor,
@@ -282,6 +310,12 @@ pub(crate) enum UiAction {
         list: ListId,
         card: Option<CardId>,
     },
+    StartNewBoard,
+    CreateBoard {
+        title: String,
+    },
+    SelectBoard(BoardId),
+    DeleteBoard(BoardId),
     OpenNewList,
     OpenNewListInline,
     CreateListInline {

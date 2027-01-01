@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod actions;
+mod actions_edit;
 mod add_list;
 mod app;
 mod archive;
@@ -8,6 +9,7 @@ mod background;
 mod background_picker;
 mod board;
 mod board_chrome;
+mod boards;
 mod card;
 mod data;
 mod desktop;
@@ -20,6 +22,7 @@ mod model;
 mod overlays;
 mod runtime;
 mod sidebar;
+mod sidebar_boards;
 mod storage;
 mod theme;
 mod widgets;

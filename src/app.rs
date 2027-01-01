@@ -9,7 +9,8 @@ use crate::storage;
 use crate::theme::{install_fonts, install_style};
 
 pub(crate) struct KardApp {
-    pub(crate) lists: Vec<List>,
+    pub(crate) boards: Vec<Board>,
+    pub(crate) current_board_id: Option<BoardId>,
     pub(crate) next_id: u64,
     pub(crate) focus: Focus,
     pub(crate) inline_edit: Option<InlineEdit>,
@@ -20,8 +21,6 @@ pub(crate) struct KardApp {
     pub(crate) dirty: bool,
     pub(crate) archive_dirty: bool,
     pub(crate) persistence_enabled: bool,
-    pub(crate) title: String,
-    pub(crate) background: Option<Background>,
     pub(crate) sidebar_collapsed: bool,
     pub(crate) logo_clicks: u32,
     pub(crate) logo_last_click: f64,
@@ -32,6 +31,8 @@ pub(crate) struct KardApp {
     pub(crate) data_dialog: Option<DataDialog>,
     pub(crate) easter_open: bool,
     pub(crate) scroll_to_focus: bool,
+    pub(crate) creating_board: Option<String>,
+    pub(crate) new_board_focus: bool,
 }
 
 impl KardApp {
@@ -41,7 +42,20 @@ impl KardApp {
         configure_style(&cc.egui_ctx);
         install_linux_desktop_integration();
         let mut app = Self::load_persisted().unwrap_or_else(Self::seeded);
-        app.archive = Self::load_archive_persisted();
+        let mut archive = Self::load_archive_persisted();
+        if let Some(board_id) = app.boards.first().map(|board| board.id) {
+            let mut changed = false;
+            for card in &mut archive {
+                if card.board_id.is_none() {
+                    card.board_id = Some(board_id);
+                    changed = true;
+                }
+            }
+            if changed {
+                app.archive_dirty = true;
+            }
+        }
+        app.archive = archive;
         app.persistence_enabled = true;
         app
     }
@@ -69,35 +83,69 @@ impl KardApp {
         .unwrap_or_default()
     }
 
-    pub(crate) fn from_persisted(mut persisted: PersistedState) -> Self {
+    pub(crate) fn from_persisted(persisted: PersistedState) -> Self {
+        let legacy = persisted.version < 3;
+        let requested_current = persisted.current_board_id;
         let mut next_id = persisted.next_id.max(1);
+        let mut boards = if legacy {
+            vec![Board {
+                id: BoardId(0),
+                title: normalize_title(&persisted.title, &default_workspace_title()),
+                background: persisted.background,
+                lists: persisted.lists,
+            }]
+        } else {
+            persisted.boards
+        };
+
         let mut seen_ids = HashSet::new();
-        for list in &mut persisted.lists {
-            if list.id.0 == 0 || !seen_ids.insert(list.id.0) {
-                list.id = ListId(next_id);
+        for board in &mut boards {
+            if board.id.0 == 0 || !seen_ids.insert(board.id.0) {
+                board.id = BoardId(next_id);
                 next_id = next_id.saturating_add(1);
-                seen_ids.insert(list.id.0);
+                seen_ids.insert(board.id.0);
             }
-            next_id = next_id.max(list.id.0.saturating_add(1));
-            for card in &mut list.cards {
-                if card.id.0 == 0 || !seen_ids.insert(card.id.0) {
-                    card.id = CardId(next_id);
+            next_id = next_id.max(board.id.0.saturating_add(1));
+            board.title = normalize_title(&board.title, &default_board_title());
+            for list in &mut board.lists {
+                if list.id.0 == 0 || !seen_ids.insert(list.id.0) {
+                    list.id = ListId(next_id);
                     next_id = next_id.saturating_add(1);
-                    seen_ids.insert(card.id.0);
+                    seen_ids.insert(list.id.0);
                 }
-                next_id = next_id.max(card.id.0.saturating_add(1));
+                next_id = next_id.max(list.id.0.saturating_add(1));
+                for card in &mut list.cards {
+                    if card.id.0 == 0 || !seen_ids.insert(card.id.0) {
+                        card.id = CardId(next_id);
+                        next_id = next_id.saturating_add(1);
+                        seen_ids.insert(card.id.0);
+                    }
+                    next_id = next_id.max(card.id.0.saturating_add(1));
+                }
             }
         }
-        let focus = match persisted.lists.first() {
-            Some(list) => Focus {
+
+        let current_board_id = if boards.is_empty() {
+            None
+        } else if legacy {
+            Some(boards[0].id)
+        } else {
+            requested_current
+                .filter(|id| boards.iter().any(|board| board.id == *id))
+                .or_else(|| boards.first().map(|board| board.id))
+        };
+        let focus = current_board_id
+            .and_then(|id| boards.iter().find(|board| board.id == id))
+            .and_then(|board| board.lists.first())
+            .map(|list| Focus {
                 list: Some(list.id),
                 card: list.cards.first().map(|card| card.id),
-            },
-            None => Focus::default(),
-        };
-        let title = normalize_title(&persisted.title, &default_workspace_title());
+            })
+            .unwrap_or_default();
+
         Self {
-            lists: persisted.lists,
+            boards,
+            current_board_id,
             next_id,
             focus,
             inline_edit: None,
@@ -108,8 +156,6 @@ impl KardApp {
             dirty: false,
             archive_dirty: false,
             persistence_enabled: false,
-            title,
-            background: persisted.background,
             sidebar_collapsed: false,
             logo_clicks: 0,
             logo_last_click: 0.0,
@@ -120,16 +166,20 @@ impl KardApp {
             data_dialog: None,
             easter_open: false,
             scroll_to_focus: false,
+            creating_board: None,
+            new_board_focus: false,
         }
     }
 
     pub(crate) fn save_to_path(&self, path: &Path) -> Result<(), String> {
         let persisted = PersistedState {
             version: STATE_VERSION,
-            title: self.title.clone(),
-            background: self.background.clone(),
             next_id: self.next_id,
-            lists: self.lists.clone(),
+            current_board_id: self.current_board_id,
+            boards: self.boards.clone(),
+            title: String::new(),
+            background: None,
+            lists: Vec::new(),
         };
         storage::save_json_with_backup(path, &persisted)
     }
@@ -168,7 +218,8 @@ impl KardApp {
 
     pub(crate) fn seeded() -> Self {
         let mut app = Self {
-            lists: Vec::new(),
+            boards: Vec::new(),
+            current_board_id: None,
             next_id: 1,
             focus: Focus::default(),
             inline_edit: None,
@@ -179,8 +230,6 @@ impl KardApp {
             dirty: false,
             archive_dirty: false,
             persistence_enabled: false,
-            title: default_workspace_title(),
-            background: None,
             sidebar_collapsed: false,
             logo_clicks: 0,
             logo_last_click: 0.0,
@@ -191,7 +240,18 @@ impl KardApp {
             data_dialog: None,
             easter_open: false,
             scroll_to_focus: false,
+            creating_board: None,
+            new_board_focus: false,
         };
+        let board_id = BoardId(app.next_id);
+        app.next_id += 1;
+        app.boards.push(Board {
+            id: board_id,
+            title: "My Board".to_owned(),
+            background: None,
+            lists: Vec::new(),
+        });
+        app.current_board_id = Some(board_id);
 
         let todo = app.seed_list("To Do", PaletteColor::Blue);
         let doing = app.seed_list("In Progress", PaletteColor::Orange);
@@ -235,12 +295,14 @@ impl KardApp {
     pub(crate) fn seed_list(&mut self, title: &str, color: PaletteColor) -> ListId {
         let id = ListId(self.next_id);
         self.next_id += 1;
-        self.lists.push(List {
-            id,
-            title: title.to_owned(),
-            color,
-            cards: Vec::new(),
-        });
+        if let Some(lists) = self.current_lists_mut() {
+            lists.push(List {
+                id,
+                title: title.to_owned(),
+                color,
+                cards: Vec::new(),
+            });
+        }
         id
     }
 
@@ -253,47 +315,17 @@ impl KardApp {
     ) -> CardId {
         let id = CardId(self.next_id);
         self.next_id += 1;
-        if let Some(list) = self.lists.iter_mut().find(|l| l.id == list) {
-            list.cards.push(Card {
-                id,
-                title: title.to_owned(),
-                description: description.to_owned(),
-                color,
-            });
+        if let Some(lists) = self.current_lists_mut() {
+            if let Some(list) = lists.iter_mut().find(|l| l.id == list) {
+                list.cards.push(Card {
+                    id,
+                    title: title.to_owned(),
+                    description: description.to_owned(),
+                    color,
+                });
+            }
         }
         id
-    }
-
-    pub(crate) fn list_index(&self, id: ListId) -> Option<usize> {
-        self.lists.iter().position(|l| l.id == id)
-    }
-
-    pub(crate) fn locate_card(&self, card_id: CardId) -> Option<(ListId, &Card)> {
-        for list in &self.lists {
-            if let Some(card) = list.cards.iter().find(|c| c.id == card_id) {
-                return Some((list.id, card));
-            }
-        }
-        None
-    }
-
-    pub(crate) fn normalize_focus(&mut self) {
-        if self.lists.is_empty() {
-            self.focus = Focus::default();
-            return;
-        }
-        let Some(list_idx) = self.focus.list.and_then(|id| self.list_index(id)) else {
-            self.focus = Focus {
-                list: Some(self.lists[0].id),
-                card: None,
-            };
-            return;
-        };
-        if let Some(card_id) = self.focus.card {
-            if !self.lists[list_idx].cards.iter().any(|c| c.id == card_id) {
-                self.focus.card = None;
-            }
-        }
     }
 }
 

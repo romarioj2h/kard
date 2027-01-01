@@ -6,21 +6,45 @@ use crate::model::*;
 
 impl KardApp {
     pub(crate) fn handle_keyboard(&mut self, ctx: &Context) -> bool {
-        let (left, right, up, down, enter, shift_enter, delete, help_key) = ctx.input_mut(|i| {
-            let left = i.consume_key(Modifiers::NONE, Key::ArrowLeft);
-            let right = i.consume_key(Modifiers::NONE, Key::ArrowRight);
-            let up = i.consume_key(Modifiers::NONE, Key::ArrowUp);
-            let down = i.consume_key(Modifiers::NONE, Key::ArrowDown);
-            let shift_enter = i.consume_key(Modifiers::SHIFT, Key::Enter);
-            let enter = i.consume_key(Modifiers::NONE, Key::Enter);
-            let delete = i.consume_key(Modifiers::NONE, Key::Delete);
-            let help_key = i.consume_key(Modifiers::SHIFT, Key::Questionmark)
-                || i.consume_key(Modifiers::NONE, Key::Questionmark)
-                || i.consume_key(Modifiers::SHIFT, Key::Slash);
-            (left, right, up, down, enter, shift_enter, delete, help_key)
-        });
+        let (prev_board, next_board, left, right, up, down, enter, shift_enter, delete, help_key) =
+            ctx.input_mut(|i| {
+                let prev_board = i.consume_key(Modifiers::COMMAND, Key::ArrowUp);
+                let next_board = i.consume_key(Modifiers::COMMAND, Key::ArrowDown);
+                let left = i.consume_key(Modifiers::NONE, Key::ArrowLeft);
+                let right = i.consume_key(Modifiers::NONE, Key::ArrowRight);
+                let up = i.consume_key(Modifiers::NONE, Key::ArrowUp);
+                let down = i.consume_key(Modifiers::NONE, Key::ArrowDown);
+                let shift_enter = i.consume_key(Modifiers::SHIFT, Key::Enter);
+                let enter = i.consume_key(Modifiers::NONE, Key::Enter);
+                let delete = i.consume_key(Modifiers::NONE, Key::Delete);
+                let help_key = i.consume_key(Modifiers::SHIFT, Key::Questionmark)
+                    || i.consume_key(Modifiers::NONE, Key::Questionmark)
+                    || i.consume_key(Modifiers::SHIFT, Key::Slash);
+                (
+                    prev_board,
+                    next_board,
+                    left,
+                    right,
+                    up,
+                    down,
+                    enter,
+                    shift_enter,
+                    delete,
+                    help_key,
+                )
+            });
 
-        if !left && !right && !up && !down && !enter && !shift_enter && !delete && !help_key {
+        if !prev_board
+            && !next_board
+            && !left
+            && !right
+            && !up
+            && !down
+            && !enter
+            && !shift_enter
+            && !delete
+            && !help_key
+        {
             return false;
         }
         if help_key {
@@ -28,6 +52,14 @@ impl KardApp {
             return false;
         }
         self.normalize_focus();
+        if prev_board || next_board {
+            if prev_board {
+                self.switch_board(-1);
+            } else {
+                self.switch_board(1);
+            }
+            return false;
+        }
         if shift_enter {
             if let Some(list_id) = self.focus.list {
                 self.inline_edit = Some(InlineEdit::NewCard {
@@ -44,9 +76,6 @@ impl KardApp {
             }
             return false;
         }
-        if self.lists.is_empty() {
-            return false;
-        }
 
         if enter {
             if let Some(card_id) = self.focus.card {
@@ -60,12 +89,17 @@ impl KardApp {
         let Some(list_idx) = self.focus.list.and_then(|id| self.list_index(id)) else {
             return false;
         };
+        let lists = self.current_lists();
+        if lists.is_empty() {
+            return false;
+        }
 
+        let mut next_focus = self.focus;
         let mut scroll = false;
         if left || right {
             let target_idx = if left && list_idx > 0 {
                 Some(list_idx - 1)
-            } else if right && list_idx + 1 < self.lists.len() {
+            } else if right && list_idx + 1 < lists.len() {
                 Some(list_idx + 1)
             } else {
                 None
@@ -75,57 +109,57 @@ impl KardApp {
                 let current_card_idx = self
                     .focus
                     .card
-                    .and_then(|cid| self.lists[list_idx].cards.iter().position(|c| c.id == cid));
-                let target_list = &self.lists[target_idx];
+                    .and_then(|cid| lists[list_idx].cards.iter().position(|c| c.id == cid));
+                let target_list = &lists[target_idx];
                 let target_card = match current_card_idx {
                     Some(ci) if !target_list.cards.is_empty() => {
                         Some(target_list.cards[ci.min(target_list.cards.len() - 1)].id)
                     }
                     _ => None,
                 };
-                self.focus = Focus {
+                next_focus = Focus {
                     list: Some(target_list.id),
                     card: target_card,
                 };
                 scroll = true;
             }
         } else if down {
-            let cards = &self.lists[list_idx].cards;
+            let cards = &lists[list_idx].cards;
             match self.focus.card {
                 None => {
                     if let Some(card) = cards.first() {
-                        self.focus.card = Some(card.id);
+                        next_focus.card = Some(card.id);
                         scroll = true;
                     }
                 }
                 Some(card_id) => {
                     if let Some(ci) = cards.iter().position(|c| c.id == card_id) {
                         if ci + 1 < cards.len() {
-                            self.focus.card = Some(cards[ci + 1].id);
+                            next_focus.card = Some(cards[ci + 1].id);
                             scroll = true;
                         }
                     }
                 }
             }
         } else if up {
-            let cards = &self.lists[list_idx].cards;
+            let cards = &lists[list_idx].cards;
             if let Some(card_id) = self.focus.card {
                 if let Some(ci) = cards.iter().position(|c| c.id == card_id) {
                     if ci == 0 {
-                        self.focus.card = None;
+                        next_focus.card = None;
                     } else {
-                        self.focus.card = Some(cards[ci - 1].id);
+                        next_focus.card = Some(cards[ci - 1].id);
                     }
                     scroll = true;
                 }
             }
         }
-
+        self.focus = next_focus;
         scroll
     }
 
     pub(crate) fn open_edit_list(&mut self, list_id: ListId) {
-        if let Some(list) = self.lists.iter().find(|l| l.id == list_id) {
+        if let Some(list) = self.current_lists().iter().find(|l| l.id == list_id) {
             let title = list.title.clone();
             let color = list.color;
             self.focus = Focus {
@@ -162,7 +196,7 @@ impl KardApp {
     }
 
     pub(crate) fn open_edit_list_title(&mut self, list_id: ListId) {
-        if let Some(list) = self.lists.iter().find(|l| l.id == list_id) {
+        if let Some(list) = self.current_lists().iter().find(|l| l.id == list_id) {
             let text = list.title.clone();
             self.focus = Focus {
                 list: Some(list_id),

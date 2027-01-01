@@ -34,8 +34,8 @@ fn card_title(app: &KardApp, id: CardId) -> String {
 #[test]
 fn arrow_keys_navigate_cards_and_lists() {
     let mut app = KardApp::seeded();
-    let todo = app.lists[0].id;
-    let first_todo = app.lists[0].cards[0].id;
+    let todo = app.current_lists()[0].id;
+    let first_todo = app.current_lists()[0].cards[0].id;
     assert_eq!(
         app.focus,
         Focus {
@@ -46,7 +46,7 @@ fn arrow_keys_navigate_cards_and_lists() {
 
     press(&mut app, Key::ArrowRight);
     assert_eq!(
-        app.lists[app.list_index(app.focus.list.unwrap()).unwrap()].title,
+        app.current_lists()[app.list_index(app.focus.list.unwrap()).unwrap()].title,
         "In Progress"
     );
     assert_eq!(
@@ -56,7 +56,7 @@ fn arrow_keys_navigate_cards_and_lists() {
 
     press(&mut app, Key::ArrowRight);
     assert_eq!(
-        app.lists[app.list_index(app.focus.list.unwrap()).unwrap()].title,
+        app.current_lists()[app.list_index(app.focus.list.unwrap()).unwrap()].title,
         "Done"
     );
     assert_eq!(
@@ -73,7 +73,7 @@ fn arrow_keys_navigate_cards_and_lists() {
     press(&mut app, Key::ArrowLeft);
     press(&mut app, Key::ArrowLeft);
     assert_eq!(
-        app.lists[app.list_index(app.focus.list.unwrap()).unwrap()].title,
+        app.current_lists()[app.list_index(app.focus.list.unwrap()).unwrap()].title,
         "To Do"
     );
     assert_eq!(
@@ -91,7 +91,7 @@ fn arrow_keys_navigate_cards_and_lists() {
 #[test]
 fn enter_opens_card_editor() {
     let mut app = KardApp::seeded();
-    let first = app.lists[0].cards[0].id;
+    let first = app.current_lists()[0].cards[0].id;
     press(&mut app, Key::Enter);
     match app.dialog {
         Some(Dialog::EditCard { card, .. }) => assert_eq!(card, first),
@@ -102,8 +102,8 @@ fn enter_opens_card_editor() {
 #[test]
 fn double_click_list_creates_card_inline() {
     let mut app = KardApp::seeded();
-    let done = app.lists[2].id;
-    let before = app.lists[2].cards.len();
+    let done = app.current_lists()[2].id;
+    let before = app.current_lists()[2].cards.len();
 
     app.apply_action(UiAction::OpenNewCardInline(done));
     assert!(matches!(
@@ -115,8 +115,8 @@ fn double_click_list_creates_card_inline() {
         list: done,
         title: "  Inline card  ".to_string(),
     });
-    assert_eq!(app.lists[2].cards.len(), before + 1);
-    let new_card = app.lists[2].cards.last().unwrap();
+    assert_eq!(app.current_lists()[2].cards.len(), before + 1);
+    let new_card = app.current_lists()[2].cards.last().unwrap();
     assert_eq!(new_card.title, "Inline card");
     assert_eq!(new_card.color, PaletteColor::Slate);
     assert_eq!(
@@ -131,9 +131,9 @@ fn double_click_list_creates_card_inline() {
 #[test]
 fn moving_deleting_and_editing_items() {
     let mut app = KardApp::seeded();
-    let todo = app.lists[0].id;
-    let doing = app.lists[1].id;
-    let card = app.lists[0].cards[1].id;
+    let todo = app.current_lists()[0].id;
+    let doing = app.current_lists()[1].id;
+    let card = app.current_lists()[0].cards[1].id;
     let title_before = card_title(&app, card);
 
     app.apply_action(UiAction::CommitInlineCardTitle {
@@ -153,8 +153,8 @@ fn moving_deleting_and_editing_items() {
         card,
         to_list: doing,
     });
-    assert_eq!(app.lists[0].cards.len(), 1);
-    assert_eq!(app.lists[1].cards.len(), 2);
+    assert_eq!(app.current_lists()[0].cards.len(), 1);
+    assert_eq!(app.current_lists()[1].cards.len(), 2);
     assert_eq!(
         app.focus,
         Focus {
@@ -164,21 +164,20 @@ fn moving_deleting_and_editing_items() {
     );
 
     app.apply_action(UiAction::DeleteCard(card));
-    assert_eq!(app.lists[1].cards.len(), 1);
+    assert_eq!(app.current_lists()[1].cards.len(), 1);
     assert!(app.locate_card(card).is_none());
 
     app.apply_action(UiAction::DeleteList(todo));
-    assert_eq!(app.lists.len(), 2);
+    assert_eq!(app.current_lists().len(), 2);
     assert!(app.list_index(todo).is_none());
 }
 
 #[test]
 fn state_roundtrips_through_disk() {
     let mut app = KardApp::seeded();
-    let list_id = app.lists[0].id;
-    let card_id = app.lists[0].cards[0].id;
-    app.title = "Persisted workspace".to_string();
-    app.background = Some(Background::Gradient {
+    let list_id = app.current_lists()[0].id;
+    let card_id = app.current_lists()[0].cards[0].id;
+    let persisted_background = Background::Gradient {
         angle: 135.0,
         stops: vec![
             GradientStop {
@@ -190,7 +189,12 @@ fn state_roundtrips_through_disk() {
                 position: 100.0,
             },
         ],
-    });
+    };
+    {
+        let board = app.current_board_mut().unwrap();
+        board.title = "Persisted workspace".to_string();
+        board.background = Some(persisted_background.clone());
+    }
     app.apply_action(UiAction::CommitInlineListTitle {
         list: list_id,
         text: "Persisted list".to_string(),
@@ -215,10 +219,13 @@ fn state_roundtrips_through_disk() {
     ));
     app.save_to_path(&path).unwrap();
     let loaded = KardApp::load_from_path(&path).unwrap();
-    assert_eq!(loaded.lists.len(), app.lists.len());
-    assert_eq!(loaded.title, "Persisted workspace");
-    assert_eq!(loaded.background, app.background);
-    assert_eq!(loaded.lists[0].title, "Persisted list");
+    assert_eq!(loaded.current_lists().len(), app.current_lists().len());
+    assert_eq!(loaded.current_board().unwrap().title, "Persisted workspace");
+    assert_eq!(
+        loaded.current_board().unwrap().background,
+        Some(persisted_background)
+    );
+    assert_eq!(loaded.current_lists()[0].title, "Persisted list");
     let card = loaded.locate_card(card_id).unwrap().1;
     assert_eq!(card.title, "Persisted card");
     assert_eq!(card.description, "## Saved description\n- item");
@@ -241,7 +248,7 @@ fn state_recovers_from_backup_when_primary_is_corrupt() {
             .as_nanos()
     ));
     let mut app = KardApp::seeded();
-    let list_id = app.lists[0].id;
+    let list_id = app.current_lists()[0].id;
     app.apply_action(UiAction::CommitInlineListTitle {
         list: list_id,
         text: "First version".to_string(),
@@ -255,7 +262,7 @@ fn state_recovers_from_backup_when_primary_is_corrupt() {
 
     fs::write(&path, b"{ definitely not json").unwrap();
     let loaded = KardApp::load_from_path(&path).unwrap();
-    assert_eq!(loaded.lists[0].title, "First version");
+    assert_eq!(loaded.current_lists()[0].title, "First version");
 
     let repaired = fs::read_to_string(&path).unwrap();
     assert!(serde_json::from_str::<PersistedState>(&repaired).is_ok());
@@ -267,8 +274,8 @@ fn state_recovers_from_backup_when_primary_is_corrupt() {
 #[test]
 fn archive_roundtrips_and_restores_cards() {
     let mut app = KardApp::seeded();
-    let list_id = app.lists[0].id;
-    let card_id = app.lists[0].cards[0].id;
+    let list_id = app.current_lists()[0].id;
+    let card_id = app.current_lists()[0].cards[0].id;
     app.apply_action(UiAction::ArchiveCard(card_id));
     assert!(app.locate_card(card_id).is_none());
     assert_eq!(app.archive.len(), 1);
@@ -299,7 +306,7 @@ fn archive_roundtrips_and_restores_cards() {
 
     loaded.apply_action(UiAction::RestoreArchivedCard(card_id));
     assert!(loaded.archive.is_empty());
-    let restored = loaded.lists[0].cards.last().unwrap();
+    let restored = loaded.current_lists()[0].cards.last().unwrap();
     assert_eq!(restored.title, "Plan project");
     assert_eq!(loaded.focus.list, Some(list_id));
     assert_eq!(loaded.focus.card, Some(restored.id));

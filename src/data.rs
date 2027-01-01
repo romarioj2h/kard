@@ -14,6 +14,8 @@ use crate::storage;
 use crate::theme::*;
 use crate::widgets::pill_button;
 
+pub(crate) const EXPORT_VERSION: u32 = 2;
+
 #[derive(Serialize, Deserialize)]
 pub(crate) struct ExportBundle {
     pub(crate) version: u32,
@@ -24,12 +26,18 @@ pub(crate) struct ExportBundle {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct ExportData {
+    #[serde(default)]
+    pub(crate) boards: Vec<Board>,
+    #[serde(default)]
+    pub(crate) current_board_id: Option<BoardId>,
+    // Legacy single-board export fields (export version 1).
     #[serde(default = "default_workspace_title")]
     pub(crate) title: String,
     #[serde(default)]
     pub(crate) background: Option<Background>,
     #[serde(default = "default_next_id")]
     pub(crate) next_id: u64,
+    #[serde(default)]
     pub(crate) lists: Vec<List>,
     #[serde(default)]
     pub(crate) archived_cards: Vec<ArchivedCard>,
@@ -98,13 +106,15 @@ pub(crate) fn default_export_path_display() -> String {
 impl KardApp {
     pub(crate) fn export_bundle(&self) -> ExportBundle {
         ExportBundle {
-            version: 1,
+            version: EXPORT_VERSION,
             exported_at: iso_timestamp(),
             data: ExportData {
-                title: self.title.clone(),
-                background: self.background.clone(),
+                boards: self.boards.clone(),
+                current_board_id: self.current_board_id,
+                title: String::new(),
+                background: None,
                 next_id: self.next_id,
-                lists: self.lists.clone(),
+                lists: Vec::new(),
                 archived_cards: self.archive.clone(),
             },
         }
@@ -132,28 +142,59 @@ impl KardApp {
     }
 
     pub(crate) fn import_bundle(&mut self, bundle: ExportBundle) -> Result<(), String> {
-        if bundle.version != 1 {
+        if bundle.version != 1 && bundle.version != EXPORT_VERSION {
             return Err(format!("Unsupported export version: {}", bundle.version));
         }
+        let legacy_export = bundle.version == 1;
         let data = bundle.data;
         let persisted = PersistedState {
-            version: STATE_VERSION,
-            title: normalize_title(&data.title, &default_workspace_title()),
-            background: data.background,
+            version: if legacy_export { 2 } else { STATE_VERSION },
             next_id: data.next_id.max(1),
-            lists: data.lists,
+            current_board_id: if legacy_export {
+                None
+            } else {
+                data.current_board_id
+            },
+            boards: if legacy_export {
+                Vec::new()
+            } else {
+                data.boards
+            },
+            title: if legacy_export {
+                data.title
+            } else {
+                String::new()
+            },
+            background: if legacy_export { data.background } else { None },
+            lists: if legacy_export {
+                data.lists
+            } else {
+                Vec::new()
+            },
         };
         let imported = Self::from_persisted(persisted);
         let mut next_id = imported.next_id;
         let mut seen: HashSet<u64> = HashSet::new();
-        for list in &imported.lists {
-            seen.insert(list.id.0);
-            for card in &list.cards {
-                seen.insert(card.id.0);
+        for board in &imported.boards {
+            seen.insert(board.id.0);
+            for list in &board.lists {
+                seen.insert(list.id.0);
+                for card in &list.cards {
+                    seen.insert(card.id.0);
+                }
             }
         }
+        let fallback_board = imported
+            .current_board_id
+            .or_else(|| imported.boards.first().map(|board| board.id));
         let mut archived = data.archived_cards;
         for card in &mut archived {
+            let valid_board = card
+                .board_id
+                .filter(|id| imported.boards.iter().any(|board| board.id == *id));
+            if valid_board.is_none() {
+                card.board_id = fallback_board;
+            }
             if card.id.0 == 0 || !seen.insert(card.id.0) {
                 card.id = CardId(next_id);
                 next_id = next_id.saturating_add(1);
@@ -161,9 +202,8 @@ impl KardApp {
             }
             next_id = next_id.max(card.id.0.saturating_add(1));
         }
-        self.title = imported.title.clone();
-        self.background = imported.background.clone();
-        self.lists = imported.lists.clone();
+        self.boards = imported.boards.clone();
+        self.current_board_id = imported.current_board_id;
         self.next_id = next_id;
         self.focus = imported.focus;
         self.archive = archived;
@@ -174,6 +214,8 @@ impl KardApp {
         self.background_open = false;
         self.easter_open = false;
         self.scroll_to_focus = false;
+        self.creating_board = None;
+        self.new_board_focus = false;
         self.normalize_focus();
         self.dirty = true;
         self.archive_dirty = true;
@@ -195,13 +237,13 @@ pub(crate) fn show_data_dialog(ctx: &Context, dialog: &mut DataDialog) -> DataDi
             "Export data",
             "Export",
             "~/kard-backup.json",
-            "Save a JSON backup of your lists, cards, archive and board settings.",
+            "Save a JSON backup of your boards, lists, cards, archive and settings.",
         ),
         DataDialogMode::Import => (
             "Import data",
             "Import",
             "~/kard-backup.json",
-            "Load a Kard backup file and replace your current lists and archive.",
+            "Load a Kard backup file and replace your current boards and archive.",
         ),
     };
     let modal_id = Id::new("data_dialog");

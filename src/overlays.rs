@@ -6,7 +6,7 @@ use eframe::egui::{
 use crate::theme::*;
 use crate::widgets::pill_button;
 
-const SHORTCUTS: [(&str, &str); 7] = [
+const SHORTCUTS: [(&str, &str); 9] = [
     ("Close modal or help overlay", "Esc"),
     ("Show / hide keyboard shortcuts", "Shift + ?"),
     ("Navigate cards and lists", "← ↑ ↓ →"),
@@ -14,6 +14,8 @@ const SHORTCUTS: [(&str, &str); 7] = [
     ("Create card in focused list", "Shift + Enter"),
     ("Archive focused card", "Delete"),
     ("Save any dialog", "Ctrl + Enter"),
+    ("Previous board", "Ctrl + ↑"),
+    ("Next board", "Ctrl + ↓"),
 ];
 
 pub(crate) fn show_help_modal(ctx: &Context) -> bool {

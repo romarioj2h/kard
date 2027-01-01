@@ -13,33 +13,37 @@ use crate::widgets::{IconKind, danger_soft_button, icon_button, pill_button, sof
 impl KardApp {
     pub(crate) fn archive_card(&mut self, card_id: CardId) {
         let focus = self.focus;
+        let board_id = self.current_board_id;
         let mut new_focus = None;
         let mut archived = None;
-        for list in &mut self.lists {
-            if let Some(pos) = list.cards.iter().position(|c| c.id == card_id) {
-                let card = list.cards.remove(pos);
-                archived = Some(ArchivedCard {
-                    id: card.id,
-                    title: card.title,
-                    description: card.description,
-                    color: card.color,
-                    list_id: list.id,
-                    list_title: list.title.clone(),
-                    list_color: list.color,
-                    archived_at: crate::data::unix_now(),
-                });
-                if focus.list == Some(list.id) && focus.card == Some(card_id) {
-                    let next_card = if list.cards.is_empty() {
-                        None
-                    } else {
-                        Some(list.cards[pos.min(list.cards.len() - 1)].id)
-                    };
-                    new_focus = Some(Focus {
-                        list: Some(list.id),
-                        card: next_card,
+        if let Some(lists) = self.current_lists_mut() {
+            for list in lists {
+                if let Some(pos) = list.cards.iter().position(|c| c.id == card_id) {
+                    let card = list.cards.remove(pos);
+                    archived = Some(ArchivedCard {
+                        id: card.id,
+                        board_id,
+                        title: card.title,
+                        description: card.description,
+                        color: card.color,
+                        list_id: list.id,
+                        list_title: list.title.clone(),
+                        list_color: list.color,
+                        archived_at: crate::data::unix_now(),
                     });
+                    if focus.list == Some(list.id) && focus.card == Some(card_id) {
+                        let next_card = if list.cards.is_empty() {
+                            None
+                        } else {
+                            Some(list.cards[pos.min(list.cards.len() - 1)].id)
+                        };
+                        new_focus = Some(Focus {
+                            list: Some(list.id),
+                            card: next_card,
+                        });
+                    }
+                    break;
                 }
-                break;
             }
         }
         let Some(archived) = archived else {
@@ -72,32 +76,80 @@ impl KardApp {
             description: archived.description,
             color: archived.color,
         };
-        let target_list = if let Some(list) = self
-            .lists
-            .iter_mut()
-            .find(|list| list.id == archived.list_id)
-        {
-            list.id
-        } else if !self.lists.is_empty() {
-            self.lists[0].id
-        } else {
+        let target_board_id = archived
+            .board_id
+            .filter(|id| self.board_index(*id).is_some())
+            .or(self
+                .current_board_id
+                .filter(|id| self.board_index(*id).is_some()))
+            .or_else(|| self.boards.first().map(|board| board.id));
+        let Some(target_board_id) = target_board_id else {
+            let board_id = BoardId(self.next_id);
+            self.next_id = self.next_id.saturating_add(1);
             let list_id = ListId(self.next_id);
             self.next_id = self.next_id.saturating_add(1);
-            self.lists.push(List {
+            self.boards.push(Board {
+                id: board_id,
+                title: "Restored board".to_owned(),
+                background: None,
+                lists: vec![List {
+                    id: list_id,
+                    title: normalize_title(&archived.list_title, "Restored list"),
+                    color: archived.list_color,
+                    cards: vec![card],
+                }],
+            });
+            self.current_board_id = Some(board_id);
+            self.focus = Focus {
+                list: Some(list_id),
+                card: Some(new_id),
+            };
+            self.dirty = true;
+            self.archive_dirty = true;
+            return;
+        };
+        let Some(board_idx) = self.board_index(target_board_id) else {
+            return;
+        };
+        let has_original_list = self.boards[board_idx]
+            .lists
+            .iter()
+            .any(|list| list.id == archived.list_id);
+        let new_list_id = if !has_original_list && self.boards[board_idx].lists.is_empty() {
+            let list_id = ListId(self.next_id);
+            self.next_id = self.next_id.saturating_add(1);
+            self.boards[board_idx].lists.push(List {
                 id: list_id,
                 title: normalize_title(&archived.list_title, "Restored list"),
                 color: archived.list_color,
                 cards: Vec::new(),
             });
-            list_id
+            Some(list_id)
+        } else {
+            None
         };
-        if let Some(list) = self.lists.iter_mut().find(|list| list.id == target_list) {
+        let target_list = if has_original_list {
+            archived.list_id
+        } else if let Some(list_id) = new_list_id {
+            list_id
+        } else if let Some(list) = self.boards[board_idx].lists.first() {
+            list.id
+        } else {
+            return;
+        };
+        if let Some(list) = self.boards[board_idx]
+            .lists
+            .iter_mut()
+            .find(|list| list.id == target_list)
+        {
             list.cards.push(card);
         }
+        self.current_board_id = Some(target_board_id);
         self.focus = Focus {
             list: Some(target_list),
             card: Some(new_id),
         };
+        self.scroll_to_focus = true;
         self.dirty = true;
         self.archive_dirty = true;
     }
