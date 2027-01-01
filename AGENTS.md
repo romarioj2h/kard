@@ -74,6 +74,7 @@ The app follows the Malbec-inspired Tailwind-style look (ported from `/home/roma
 - Board area below header uses the selected solid/gradient background or gray-50; lists are gray-100 columns (~288 px wide) with a colored list dot/title, X/pencil icons, scrollable cards, and flat `Add a card` button; `Add another list` block sits at the end.
 - Card list view shows **only card titles** — descriptions are edited in the modal only. Do not reintroduce description previews on the board.
 - Card edit/archive/help/data dialogs are centered white modals with subtle borders/shadows; the Markdown editor remains the description editor.
+- Performance guidelines: keep hover states static (avoid `animate_bool_*` repaint loops), avoid shadows on cards/lists (use borders/focus strokes), keep scroll-area edge fades disabled (`style.spacing.scroll.fade.strength = 0.0` — fades paint light bars over custom board backgrounds), and call `ctx.request_repaint()` only when state changed or an overlay opened/closed so visual updates appear on the next frame without spinning idle.
 
 ## Interaction behavior (must preserve)
 

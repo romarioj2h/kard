@@ -17,13 +17,11 @@ pub(crate) fn render_add_list(
     if !editing {
         let (rect, response) = ui.allocate_exact_size(vec2(column_width, 48.0), Sense::click());
         let response = response.on_hover_cursor(CursorIcon::PointingHand);
-        let hover =
-            ui.ctx()
-                .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.1);
+        let hovered = response.hovered();
         let painter = ui.painter_at(rect);
-        let fill = mix(FIELD_SOFT, BORDER, hover);
+        let fill = if hovered { BORDER } else { FIELD_SOFT };
         painter.rect_filled(rect, 8.0, fill);
-        let color = mix(MUTED, INK, hover);
+        let color = if hovered { INK } else { MUTED };
         paint_plus(
             &painter,
             pos2(rect.left() + 18.0, rect.center().y),

@@ -26,24 +26,20 @@ pub(crate) fn sidebar_board_item(
             .interact(rect, Id::new(("sidebar_board", board.id.0)), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(&board.title);
-        let hover = ui.ctx().animate_bool_with_time(
-            response.id.with("hover"),
-            response.hovered() && !active,
-            0.1,
-        );
+        let hovered = response.hovered() && !active;
         let painter = ui.painter_at(rect);
         let fill = if active {
             ACCENT
-        } else if hover > 0.0 {
-            mix(SIDEBAR, SIDEBAR_RAISED, hover)
+        } else if hovered {
+            SIDEBAR_RAISED
         } else {
             SIDEBAR
         };
         painter.rect_filled(rect, 6.0, fill);
-        let text_color = if active {
+        let text_color = if active || hovered {
             SIDEBAR_TEXT
         } else {
-            mix(SIDEBAR_MUTED, SIDEBAR_TEXT, hover * 0.7)
+            SIDEBAR_MUTED
         };
         let initial = board
             .title
@@ -80,22 +76,19 @@ pub(crate) fn sidebar_board_item(
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text("Delete board");
     let hovered = select_response.hovered() || delete_response.hovered();
-    let hover =
-        ui.ctx()
-            .animate_bool_with_time(select_response.id.with("hover"), hovered && !active, 0.1);
     let painter = ui.painter_at(rect);
     let fill = if active {
         ACCENT
-    } else if hover > 0.0 {
-        mix(SIDEBAR, SIDEBAR_RAISED, hover)
+    } else if hovered {
+        SIDEBAR_RAISED
     } else {
         SIDEBAR
     };
     painter.rect_filled(rect, 6.0, fill);
-    let text_color = if active {
+    let text_color = if active || hovered {
         SIDEBAR_TEXT
     } else {
-        mix(SIDEBAR_MUTED, SIDEBAR_TEXT, hover * 0.7)
+        SIDEBAR_MUTED
     };
     let title = truncate_label(&board.title, 20);
     painter.text(
@@ -128,14 +121,12 @@ pub(crate) fn sidebar_create_board_button(ui: &mut Ui, collapsed: bool) -> bool 
     let response = response
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text("Create new board");
-    let hover = ui
-        .ctx()
-        .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.1);
+    let hovered = response.hovered();
     let painter = ui.painter_at(rect);
-    if hover > 0.0 {
-        painter.rect_filled(rect, 6.0, mix(SIDEBAR, SIDEBAR_RAISED, hover));
+    if hovered {
+        painter.rect_filled(rect, 6.0, SIDEBAR_RAISED);
     }
-    let color = mix(SIDEBAR_MUTED, SIDEBAR_TEXT, hover);
+    let color = if hovered { SIDEBAR_TEXT } else { SIDEBAR_MUTED };
     if collapsed {
         paint_plus(&painter, rect.center(), 12.0, color, 1.7);
     } else {
@@ -215,18 +206,15 @@ pub(crate) fn render_board_creation(
             let cancel_response = ui
                 .interact(cancel_rect, Id::new("sidebar_board_cancel"), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand);
-            let cancel_hover = ui.ctx().animate_bool_with_time(
-                cancel_response.id.with("hover"),
-                cancel_response.hovered(),
-                0.1,
-            );
-            let cancel_color = mix(SIDEBAR_MUTED, SIDEBAR_TEXT, cancel_hover);
-            if cancel_hover > 0.0 {
-                ui.painter_at(cancel_rect).rect_filled(
-                    cancel_rect,
-                    6.0,
-                    mix(SIDEBAR, SIDEBAR_RAISED, cancel_hover),
-                );
+            let cancel_hovered = cancel_response.hovered();
+            let cancel_color = if cancel_hovered {
+                SIDEBAR_TEXT
+            } else {
+                SIDEBAR_MUTED
+            };
+            if cancel_hovered {
+                ui.painter_at(cancel_rect)
+                    .rect_filled(cancel_rect, 6.0, SIDEBAR_RAISED);
             }
             ui.painter_at(cancel_rect).text(
                 cancel_rect.center(),

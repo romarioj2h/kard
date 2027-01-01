@@ -31,6 +31,8 @@ mod widgets;
 mod tests;
 #[cfg(test)]
 mod tests_features;
+#[cfg(test)]
+mod tests_ui;
 
 use eframe::NativeOptions;
 use eframe::egui;

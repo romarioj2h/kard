@@ -2,7 +2,6 @@ use eframe::egui::{
     self, Align, Align2, Frame, Key, Label, Layout, Margin, Modifiers, RichText, ScrollArea, Sense,
     Stroke, TextEdit, Ui, pos2, vec2,
 };
-use eframe::epaint::Shadow;
 
 use crate::card::render_card;
 use crate::model::*;
@@ -124,13 +123,11 @@ pub(crate) fn render_list_contents(
     ui.add_space(6.0);
 
     let body_rect = ui.available_rect_before_wrap();
-    let body_response = ui
-        .interact(
-            body_rect,
-            ui.make_persistent_id(("list_body", list.id.0)),
-            Sense::click(),
-        )
-        .on_hover_text("Double-click to add a card");
+    let body_response = ui.interact(
+        body_rect,
+        ui.make_persistent_id(("list_body", list.id.0)),
+        Sense::click(),
+    );
     if body_response.double_clicked() && inline_edit.is_none() {
         actions.push(UiAction::OpenNewCardInline(list.id));
     }
@@ -210,13 +207,7 @@ pub(crate) fn render_inline_new_card(
         .fill(CARD)
         .stroke(Stroke::new(1.0, BORDER_STRONG))
         .corner_radius(8)
-        .inner_margin(Margin::same(10))
-        .shadow(Shadow {
-            offset: [0, 2],
-            blur: 10,
-            spread: 0,
-            color: alpha(INK, 18),
-        });
+        .inner_margin(Margin::same(10));
     let mut requested_scroll = false;
     let frame_response = frame.show(ui, |ui| {
         ui.set_width(ui.available_width());

@@ -45,6 +45,7 @@ impl App for KardApp {
 
         let mut actions = Vec::new();
         let mut inline_edit = self.inline_edit.take();
+        let mut repaint = false;
 
         let sidebar_width = if self.sidebar_collapsed { 64.0 } else { 256.0 };
         Panel::left("workspace_sidebar")
@@ -114,19 +115,24 @@ impl App for KardApp {
             });
 
         self.inline_edit = inline_edit;
+        repaint |= !actions.is_empty();
         self.apply_actions(actions);
         self.normalize_focus();
         if self.scroll_to_focus {
-            ctx.request_repaint();
+            repaint = true;
         }
 
         if let Some(mut dialog) = self.dialog.take() {
             let result = show_dialog(&ctx, &mut dialog);
             match result {
                 DialogResult::Keep => self.dialog = Some(dialog),
-                DialogResult::Save => self.save_dialog(dialog),
-                DialogResult::Cancel => {}
+                DialogResult::Save => {
+                    repaint = true;
+                    self.save_dialog(dialog);
+                }
+                DialogResult::Cancel => repaint = true,
                 DialogResult::Archive => {
+                    repaint = true;
                     if let Dialog::EditCard { card, .. } = dialog {
                         self.apply_action(UiAction::ArchiveCard(card));
                     }
@@ -144,14 +150,17 @@ impl App for KardApp {
                     DeleteBoardModalOutcome::Keep => {}
                     DeleteBoardModalOutcome::Cancel => {
                         self.pending_delete_board = None;
+                        repaint = true;
                     }
                     DeleteBoardModalOutcome::Confirm => {
                         self.pending_delete_board = None;
                         self.apply_action(UiAction::DeleteBoard(board_id));
+                        repaint = true;
                     }
                 }
             } else {
                 self.pending_delete_board = None;
+                repaint = true;
             }
         }
         if self.archive_open {
@@ -160,6 +169,7 @@ impl App for KardApp {
                 show_archive_modal(&ctx, &visible_archive, &mut self.archive_editor)
             {
                 self.apply_action(action);
+                repaint = true;
             }
         }
         if self.background_open {
@@ -172,25 +182,31 @@ impl App for KardApp {
                 );
                 if outcome.changed {
                     self.dirty = true;
+                    repaint = true;
                 }
                 if outcome.close {
                     self.background_open = false;
+                    repaint = true;
                 }
             } else {
                 self.background_open = false;
+                repaint = true;
             }
         }
         if self.help_open && overlays::show_help_modal(&ctx) {
             self.help_open = false;
+            repaint = true;
         }
         if self.easter_open && overlays::show_easter_egg(&ctx) {
             self.easter_open = false;
+            repaint = true;
         }
         if let Some(mut dialog) = self.data_dialog.take() {
             match data::show_data_dialog(&ctx, &mut dialog) {
                 DataDialogOutcome::Keep => self.data_dialog = Some(dialog),
-                DataDialogOutcome::Close => {}
+                DataDialogOutcome::Close => repaint = true,
                 DataDialogOutcome::Run => {
+                    repaint = true;
                     let path = storage::expand_user_path(&dialog.path);
                     let result = match dialog.mode {
                         DataDialogMode::Export => self
@@ -209,6 +225,9 @@ impl App for KardApp {
             }
         }
         self.normalize_focus();
+        if repaint || self.dirty || self.archive_dirty {
+            ctx.request_repaint();
+        }
         if self.dirty {
             self.save_persisted();
         }

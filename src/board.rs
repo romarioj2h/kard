@@ -59,14 +59,15 @@ fn render_board_inner(
     let ctx = ui.ctx().clone();
     let mut drop_targets: Vec<(ListId, Rect)> = Vec::new();
     let mut card_targets: Vec<CardDropTarget> = Vec::new();
-    let column_height = available_h.max(180.0);
+    let viewport_height = available_h.max(180.0);
+    let column_height = (viewport_height - 4.0).max(176.0);
     let column_width = LIST_WIDTH;
     let gap = 16.0;
 
     ScrollArea::horizontal()
         .id_salt("board_h_scroll")
-        .max_height(column_height)
-        .min_scrolled_height(column_height)
+        .max_height(viewport_height)
+        .min_scrolled_height(viewport_height)
         .auto_shrink([false, false])
         .scroll_source(ScrollSource {
             scroll_bar: true,
@@ -107,16 +108,6 @@ fn render_board_inner(
                         Layout::top_down(Align::Min),
                         |ui| {
                             ui.set_width(column_width);
-                            let shadow = if list_focused {
-                                Shadow {
-                                    offset: [0, 4],
-                                    blur: 18,
-                                    spread: 0,
-                                    color: alpha(ACCENT, 28),
-                                }
-                            } else {
-                                Shadow::NONE
-                            };
                             let frame = Frame::new()
                                 .fill(FIELD_SOFT)
                                 .stroke(if list_focused {
@@ -125,8 +116,7 @@ fn render_board_inner(
                                     Stroke::NONE
                                 })
                                 .corner_radius(8)
-                                .inner_margin(Margin::same(12))
-                                .shadow(shadow);
+                                .inner_margin(Margin::same(12));
                             let frame_response = frame.show(ui, |ui| {
                                 ui.set_width(column_width - 24.0);
                                 render_list_contents(

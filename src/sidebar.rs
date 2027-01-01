@@ -228,20 +228,18 @@ fn render_sidebar_header(
     );
 }
 
-fn sidebar_data_button(ui: &mut Ui, id: Id, label: &str, icon: IconKind, collapsed: bool) -> bool {
+fn sidebar_data_button(ui: &mut Ui, _id: Id, label: &str, icon: IconKind, collapsed: bool) -> bool {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
     let response = response
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text(label);
-    let hover = ui
-        .ctx()
-        .animate_bool_with_time(id.with("hover"), response.hovered(), 0.1);
+    let hovered = response.hovered();
     let painter = ui.painter_at(rect);
-    if hover > 0.0 {
-        painter.rect_filled(rect, 6.0, mix(SIDEBAR, SIDEBAR_RAISED, hover));
+    if hovered {
+        painter.rect_filled(rect, 6.0, SIDEBAR_RAISED);
     }
-    let color = mix(SIDEBAR_MUTED, SIDEBAR_TEXT, hover);
+    let color = if hovered { SIDEBAR_TEXT } else { SIDEBAR_MUTED };
     if collapsed {
         paint_icon_kind(&painter, rect.center(), 17.0, icon, color);
     } else {

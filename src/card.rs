@@ -2,7 +2,6 @@ use eframe::egui::{
     Align, Align2, Button, CursorIcon, Frame, Id, Key, Label, LayerId, Margin, Modifiers, Order,
     Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, vec2,
 };
-use eframe::epaint::Shadow;
 
 use crate::model::*;
 use crate::theme::*;
@@ -31,16 +30,6 @@ pub(crate) fn render_card(
         card.color.border()
     };
     let stroke_width = if focused || editing { 1.5 } else { 1.0 };
-    let shadow = if focused {
-        Shadow {
-            offset: [0, 4],
-            blur: 18,
-            spread: 0,
-            color: alpha(ACCENT, 36),
-        }
-    } else {
-        soft_shadow(12)
-    };
 
     let frame = Frame::new()
         .fill(card.color.card_bg())
@@ -51,8 +40,7 @@ pub(crate) fn render_card(
             right: 12,
             top: 10,
             bottom: 10,
-        })
-        .shadow(shadow);
+        });
 
     if editing {
         let frame_response = frame.show(ui, |ui| {
@@ -117,16 +105,11 @@ pub(crate) fn render_card(
             StrokeKind::Outside,
         );
     }
-    let hover = ui.ctx().animate_bool_with_time(
-        response.id.with("hover"),
-        response.hovered() && !focused,
-        0.12,
-    );
-    if hover > 0.0 {
+    if response.hovered() && !focused {
         ui.painter().rect_stroke(
             card_rect,
             8.0,
-            Stroke::new(1.0, alpha(mix(BORDER, ACCENT, 0.25), (hover * 150.0) as u8)),
+            Stroke::new(1.0, BORDER_STRONG),
             StrokeKind::Inside,
         );
     }
@@ -163,19 +146,14 @@ pub(crate) fn render_card(
                 let response = response
                     .on_hover_cursor(CursorIcon::PointingHand)
                     .on_hover_text(option.label());
-                let hover = ui.ctx().animate_bool_with_time(
-                    response.id.with("hover"),
-                    response.hovered(),
-                    0.1,
-                );
                 let painter = ui.painter_at(rect);
                 if selected {
-                    painter.circle_stroke(rect.center(), 9.4, Stroke::new(1.8, INK));
-                } else if hover > 0.0 {
+                    painter.circle_stroke(rect.center(), 9.4, Stroke::new(1.8, ACCENT));
+                } else if response.hovered() {
                     painter.circle_stroke(
                         rect.center(),
                         9.0,
-                        Stroke::new(1.2, alpha(option.accent(), (hover * 180.0) as u8)),
+                        Stroke::new(1.2, alpha(option.accent(), 180)),
                     );
                 }
                 if option == PaletteColor::Slate {

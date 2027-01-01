@@ -78,17 +78,14 @@ pub(crate) fn color_picker(ui: &mut Ui, color: &mut PaletteColor) {
             let response = response
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .on_hover_text(option.label());
-            let hover =
-                ui.ctx()
-                    .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.1);
             let painter = ui.painter_at(rect);
             if selected {
-                painter.circle_stroke(rect.center(), 15.5, Stroke::new(2.0, INK));
-            } else if hover > 0.0 {
+                painter.circle_stroke(rect.center(), 15.5, Stroke::new(2.0, ACCENT));
+            } else if response.hovered() {
                 painter.circle_stroke(
                     rect.center(),
                     15.0,
-                    Stroke::new(1.5, alpha(option.accent(), (hover * 170.0) as u8)),
+                    Stroke::new(1.5, alpha(option.accent(), 170)),
                 );
             }
             if option == PaletteColor::Slate {
@@ -113,6 +110,7 @@ pub(crate) fn color_picker(ui: &mut Ui, color: &mut PaletteColor) {
             }
             if response.clicked() {
                 *color = option;
+                ui.ctx().request_repaint();
             }
         }
     });

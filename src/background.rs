@@ -89,7 +89,7 @@ fn paint_gradient(painter: &Painter, rect: Rect, angle: f32, stops: &[GradientSt
     }
     let perp = vec2(-dir.y, dir.x);
     let reach = rect.width().hypot(rect.height());
-    let bands = 64;
+    let bands = 32;
     let mut mesh = Mesh::default();
     for i in 0..bands {
         let t0 = i as f32 / bands as f32;

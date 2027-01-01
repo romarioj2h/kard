@@ -1,7 +1,6 @@
 use eframe::egui::{
     Align2, Color32, CursorIcon, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
-use eframe::epaint::Shadow;
 
 use crate::theme::*;
 
@@ -38,35 +37,31 @@ pub(crate) fn paint_icon_kind(
     }
 }
 
-pub(crate) fn icon_button(ui: &mut Ui, id: Id, kind: IconKind, tooltip: &str) -> bool {
+pub(crate) fn icon_button(ui: &mut Ui, _id: Id, kind: IconKind, tooltip: &str) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
     let response = response
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text(tooltip);
-    let hover = ui
-        .ctx()
-        .animate_bool_with_time(id.with("hover"), response.hovered(), 0.1);
+    let hovered = response.hovered();
     let painter = ui.painter_at(rect);
     let danger = matches!(kind, IconKind::X);
-    if hover > 0.0 {
-        let fill = if danger {
-            mix(FIELD_SOFT, DANGER_SOFT, hover)
-        } else {
-            mix(FIELD_SOFT, CARD, hover)
-        };
-        painter.circle_filled(rect.center(), 13.0, alpha(fill, (hover * 255.0) as u8));
+    if hovered {
+        let fill = if danger { DANGER_SOFT } else { CARD };
+        painter.circle_filled(rect.center(), 13.0, fill);
     }
     let color = if danger {
-        mix(FAINT, DANGER, hover)
+        if hovered { DANGER } else { FAINT }
+    } else if hovered {
+        INK
     } else {
-        mix(FAINT, INK, hover)
+        FAINT
     };
     paint_icon_kind(&painter, rect.center(), 15.0, kind, color);
     response.clicked()
 }
 
 /// Malbec-style text button in the board header (transparent, gray hover).
-pub(crate) fn toolbar_button(ui: &mut Ui, id: Id, label: &str, icon: Option<IconKind>) -> bool {
+pub(crate) fn toolbar_button(ui: &mut Ui, _id: Id, label: &str, icon: Option<IconKind>) -> bool {
     let font = medium(13.0);
     let label_w = ui
         .painter()
@@ -77,14 +72,12 @@ pub(crate) fn toolbar_button(ui: &mut Ui, id: Id, label: &str, icon: Option<Icon
     let width = label_w + icon_w + 20.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
-    let hover = ui
-        .ctx()
-        .animate_bool_with_time(id.with("hover"), response.hovered(), 0.1);
+    let hovered = response.hovered();
     let painter = ui.painter_at(rect);
-    if hover > 0.0 {
-        painter.rect_filled(rect, 6.0, mix(CARD, FIELD_SOFT, hover));
+    if hovered {
+        painter.rect_filled(rect, 6.0, FIELD_SOFT);
     }
-    let color = mix(MUTED, INK, hover);
+    let color = if hovered { INK } else { MUTED };
     let content_w = label_w + icon_w;
     let start_x = rect.center().x - content_w * 0.5;
     if let Some(kind) = icon {
@@ -106,24 +99,22 @@ pub(crate) fn toolbar_button(ui: &mut Ui, id: Id, label: &str, icon: Option<Icon
     response.clicked()
 }
 
-pub(crate) fn soft_add_button(ui: &mut Ui, id: Id, label: &str) -> bool {
+pub(crate) fn soft_add_button(ui: &mut Ui, _id: Id, label: &str) -> bool {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
-    let response = response
-        .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text("Add a card");
-    let hover = ui
-        .ctx()
-        .animate_bool_with_time(id.with("hover"), response.hovered(), 0.1);
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    let hovered = response.hovered();
     let pressed = response.is_pointer_button_down_on();
     let painter = ui.painter_at(rect);
     let fill = if pressed {
         mix(FIELD_SOFT, BORDER_STRONG, 0.8)
+    } else if hovered {
+        BORDER
     } else {
-        mix(FIELD_SOFT, BORDER, hover)
+        FIELD_SOFT
     };
     painter.rect_filled(rect, 6.0, fill);
-    let color = mix(MUTED, INK, hover);
+    let color = if hovered { INK } else { MUTED };
     let galley = painter.layout_no_wrap(label.to_owned(), medium(13.0), color);
     let start_x = rect.left() + 8.0;
     paint_plus(
@@ -141,31 +132,20 @@ pub(crate) fn soft_add_button(ui: &mut Ui, id: Id, label: &str) -> bool {
     response.clicked()
 }
 
-pub(crate) fn coral_button(ui: &mut Ui, id: Id, rect: Rect, label: &str, plus: bool) -> bool {
+pub(crate) fn coral_button(ui: &mut Ui, _id: Id, rect: Rect, label: &str, plus: bool) -> bool {
     let response = ui
-        .interact(rect, id, Sense::click())
+        .interact(rect, _id, Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
-    let hover = ui
-        .ctx()
-        .animate_bool_with_time(id.with("hover"), response.hovered(), 0.12);
+    let hovered = response.hovered();
     let pressed = response.is_pointer_button_down_on();
     let painter = ui.painter();
     let radius = 8.0;
-    if hover > 0.0 {
-        painter.add(
-            Shadow {
-                offset: [0, 4],
-                blur: 16,
-                spread: 0,
-                color: alpha(ACCENT, (hover * 70.0).round() as u8),
-            }
-            .as_shape(rect, radius),
-        );
-    }
     let fill = if pressed {
         ACCENT_PRESSED
+    } else if hovered {
+        ACCENT_HOVER
     } else {
-        mix(ACCENT, ACCENT_HOVER, hover)
+        ACCENT
     };
     painter.rect_filled(rect, radius, fill);
 
@@ -208,9 +188,7 @@ pub(crate) fn pill_button(
     } else {
         response
     };
-    let hover =
-        ui.ctx()
-            .animate_bool_with_time(id.with("hover"), enabled && response.hovered(), 0.1);
+    let hovered = enabled && response.hovered();
     let pressed = enabled && response.is_pointer_button_down_on();
     let painter = ui.painter();
 
@@ -219,27 +197,18 @@ pub(crate) fn pill_button(
             (FIELD_SOFT, FAINT, Stroke::NONE)
         } else if pressed {
             (ACCENT_PRESSED, WHITE, Stroke::NONE)
+        } else if hovered {
+            (ACCENT_HOVER, WHITE, Stroke::NONE)
         } else {
-            (mix(ACCENT, ACCENT_HOVER, hover), WHITE, Stroke::NONE)
+            (ACCENT, WHITE, Stroke::NONE)
         }
     } else {
-        let fill = mix(CARD, FIELD_SOFT, hover);
-        let text_color = mix(MUTED, INK, hover);
-        let stroke = Stroke::new(1.0, mix(BORDER, BORDER_STRONG, hover));
+        let fill = if hovered { FIELD_SOFT } else { CARD };
+        let text_color = if hovered { INK } else { MUTED };
+        let stroke = Stroke::new(1.0, if hovered { BORDER_STRONG } else { BORDER });
         (fill, text_color, stroke)
     };
 
-    if primary && enabled && hover > 0.0 {
-        painter.add(
-            Shadow {
-                offset: [0, 3],
-                blur: 12,
-                spread: 0,
-                color: alpha(ACCENT, (hover * 52.0).round() as u8),
-            }
-            .as_shape(rect, 8.0),
-        );
-    }
     painter.rect(rect, 8.0, fill, stroke, StrokeKind::Inside);
     painter.text(
         rect.center(),
@@ -265,19 +234,23 @@ pub(crate) fn soft_primary_button(
     } else {
         response
     };
-    let hover =
-        ui.ctx()
-            .animate_bool_with_time(id.with("hover"), enabled && response.hovered(), 0.1);
+    let hovered = enabled && response.hovered();
     let pressed = enabled && response.is_pointer_button_down_on();
     let fill = if !enabled {
         FIELD_SOFT
     } else if pressed {
         mix(blue_soft(), ACCENT_LIGHT, 0.45)
+    } else if hovered {
+        mix(blue_soft(), ACCENT_LIGHT, 0.35)
     } else {
-        mix(blue_soft(), ACCENT_LIGHT, hover * 0.35)
+        blue_soft()
     };
     let text_color = if enabled {
-        mix(ACCENT_HOVER, ACCENT_PRESSED, hover)
+        if hovered {
+            ACCENT_PRESSED
+        } else {
+            ACCENT_HOVER
+        }
     } else {
         FAINT
     };
@@ -306,16 +279,16 @@ pub(crate) fn danger_soft_button(
     } else {
         response
     };
-    let hover =
-        ui.ctx()
-            .animate_bool_with_time(id.with("hover"), enabled && response.hovered(), 0.1);
+    let hovered = enabled && response.hovered();
     let pressed = enabled && response.is_pointer_button_down_on();
     let fill = if !enabled {
         FIELD_SOFT
     } else if pressed {
         mix(DANGER_SOFT, DANGER, 0.18)
+    } else if hovered {
+        mix(DANGER_SOFT, DANGER, 0.08)
     } else {
-        mix(DANGER_SOFT, DANGER, hover * 0.08)
+        DANGER_SOFT
     };
     let text_color = if enabled { DANGER } else { FAINT };
     let painter = ui.painter();
@@ -337,30 +310,19 @@ pub(crate) fn danger_button(ui: &mut Ui, id: Id, rect: Rect, label: &str, enable
     } else {
         response
     };
-    let hover =
-        ui.ctx()
-            .animate_bool_with_time(id.with("hover"), enabled && response.hovered(), 0.1);
+    let hovered = enabled && response.hovered();
     let pressed = enabled && response.is_pointer_button_down_on();
     let fill = if !enabled {
         FIELD_SOFT
     } else if pressed {
         mix(DANGER, INK, 0.25)
+    } else if hovered {
+        mix(DANGER, INK, 0.15)
     } else {
-        mix(DANGER, INK, hover * 0.15)
+        DANGER
     };
     let text_color = if enabled { WHITE } else { FAINT };
     let painter = ui.painter();
-    if enabled && hover > 0.0 {
-        painter.add(
-            Shadow {
-                offset: [0, 3],
-                blur: 12,
-                spread: 0,
-                color: alpha(DANGER, (hover * 52.0).round() as u8),
-            }
-            .as_shape(rect, 8.0),
-        );
-    }
     painter.rect_filled(rect, 8.0, fill);
     painter.text(
         rect.center(),

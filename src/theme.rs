@@ -142,11 +142,15 @@ pub fn install_style(ctx: &egui::Context) {
     style.spacing.scroll.bar_width = 8.0;
     style.spacing.scroll.floating_width = 4.0;
     style.spacing.scroll.dormant_background_opacity = 0.0;
-    style.spacing.scroll.active_background_opacity = 0.35;
-    style.spacing.scroll.interact_background_opacity = 0.5;
+    style.spacing.scroll.active_background_opacity = 0.0;
+    style.spacing.scroll.interact_background_opacity = 0.12;
     style.spacing.scroll.dormant_handle_opacity = 0.25;
     style.spacing.scroll.active_handle_opacity = 0.6;
     style.spacing.scroll.interact_handle_opacity = 0.9;
+    // Disable scroll-area edge fades: they paint the panel background color
+    // over custom board backgrounds as light bars at the scrolling edges.
+    style.spacing.scroll.fade.strength = 0.0;
+    style.spacing.scroll.fade.size = 0.0;
 
     style
         .text_styles
@@ -200,8 +204,8 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 
 pub fn soft_shadow(alpha_value: u8) -> Shadow {
     Shadow {
-        offset: [0, 3],
-        blur: 14,
+        offset: [0, 2],
+        blur: 10,
         spread: 0,
         color: Color32::from_rgba_unmultiplied(31, 41, 55, alpha_value),
     }

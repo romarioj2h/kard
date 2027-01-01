@@ -77,6 +77,7 @@ pub(crate) fn show_background_picker(
     let modal_id = Id::new("background_picker");
     let area = egui::Modal::default_area(modal_id).anchor(Align2::RIGHT_TOP, vec2(-16.0, 64.0));
     let mut changed = false;
+    let mut tab_changed = false;
     let modal = egui::Modal::new(modal_id)
         .area(area)
         .frame(
@@ -127,6 +128,7 @@ pub(crate) fn show_background_picker(
                     }
                     if response.clicked() {
                         *tab = idx;
+                        tab_changed = true;
                     }
                 }
             });
@@ -338,6 +340,9 @@ pub(crate) fn show_background_picker(
                 }
             });
         });
+    if changed || tab_changed {
+        ctx.request_repaint();
+    }
     BackgroundPickerOutcome {
         close: modal.should_close(),
         changed,
