@@ -15,39 +15,39 @@ pub(crate) use icon_image::{app_icon, app_icon_png};
 pub(crate) use icons::*;
 
 // ---------------------------------------------------------------------------
-// Palette
+// Palette (matches Malbec's Tailwind gray/blue look)
 // ---------------------------------------------------------------------------
 
-pub const SIDEBAR: Color32 = Color32::from_rgb(0x14, 0x32, 0x2B);
-pub const SIDEBAR_RAISED: Color32 = Color32::from_rgb(0x1B, 0x3D, 0x34);
-pub const SIDEBAR_TEXT: Color32 = Color32::from_rgb(0xF6, 0xF0, 0xE8);
-pub const SIDEBAR_MUTED: Color32 = Color32::from_rgb(0x9C, 0xB4, 0xAB);
-pub const SIDEBAR_FAINT: Color32 = Color32::from_rgb(0x7C, 0x99, 0x8F);
+pub const SIDEBAR: Color32 = Color32::from_rgb(0x1F, 0x29, 0x37);
+pub const SIDEBAR_RAISED: Color32 = Color32::from_rgb(0x37, 0x41, 0x51);
+pub const SIDEBAR_TEXT: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
+pub const SIDEBAR_MUTED: Color32 = Color32::from_rgb(0x9C, 0xA3, 0xAF);
+pub const SIDEBAR_FAINT: Color32 = Color32::from_rgb(0x6B, 0x72, 0x80);
 
-pub const BG: Color32 = Color32::from_rgb(0xF6, 0xF2, 0xEC);
+pub const BG: Color32 = Color32::from_rgb(0xF9, 0xFA, 0xFB);
 pub const CARD: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
-pub const INK: Color32 = Color32::from_rgb(0x1E, 0x2B, 0x27);
-pub const MUTED: Color32 = Color32::from_rgb(0x78, 0x84, 0x7E);
-pub const FAINT: Color32 = Color32::from_rgb(0xA4, 0xAB, 0xA6);
-pub const BORDER: Color32 = Color32::from_rgb(0xE7, 0xE0, 0xD6);
-pub const BORDER_STRONG: Color32 = Color32::from_rgb(0xD3, 0xC9, 0xBC);
-pub const HAIRLINE: Color32 = Color32::from_rgb(0xE9, 0xE2, 0xD9);
-pub const FIELD_SOFT: Color32 = Color32::from_rgb(0xF0, 0xEA, 0xE1);
+pub const INK: Color32 = Color32::from_rgb(0x1F, 0x29, 0x37);
+pub const MUTED: Color32 = Color32::from_rgb(0x6B, 0x72, 0x80);
+pub const FAINT: Color32 = Color32::from_rgb(0x9C, 0xA3, 0xAF);
+pub const BORDER: Color32 = Color32::from_rgb(0xE5, 0xE7, 0xEB);
+pub const BORDER_STRONG: Color32 = Color32::from_rgb(0xD1, 0xD5, 0xDB);
+pub const HAIRLINE: Color32 = Color32::from_rgb(0xE5, 0xE7, 0xEB);
+pub const FIELD_SOFT: Color32 = Color32::from_rgb(0xF3, 0xF4, 0xF6);
 
-pub const ACCENT: Color32 = Color32::from_rgb(0xE8, 0x70, 0x4B);
-pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0xD8, 0x5E, 0x39);
-pub const ACCENT_PRESSED: Color32 = Color32::from_rgb(0xC7, 0x52, 0x2F);
-pub const ACCENT_SOFT: Color32 = Color32::from_rgb(0xFB, 0xE9, 0xE1);
-pub const ACCENT_LIGHT: Color32 = Color32::from_rgb(0xF6, 0x9A, 0x72);
-pub const ACCENT_TEXT: Color32 = Color32::from_rgb(0xC9, 0x5E, 0x3C);
+pub const ACCENT: Color32 = Color32::from_rgb(0x25, 0x63, 0xEB);
+pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0x1D, 0x4E, 0xD8);
+pub const ACCENT_PRESSED: Color32 = Color32::from_rgb(0x1E, 0x40, 0xAF);
+pub const ACCENT_SOFT: Color32 = Color32::from_rgb(0xEF, 0xF6, 0xFF);
+pub const ACCENT_LIGHT: Color32 = Color32::from_rgb(0x93, 0xC5, 0xFD);
+pub const ACCENT_TEXT: Color32 = Color32::from_rgb(0x25, 0x63, 0xEB);
 
-pub const SUCCESS: Color32 = Color32::from_rgb(0x2F, 0x6B, 0x5B);
-pub const SUCCESS_HOVER: Color32 = Color32::from_rgb(0x27, 0x5B, 0x4D);
-pub const SUCCESS_SOFT: Color32 = Color32::from_rgb(0xE8, 0xF2, 0xEE);
-pub const DANGER: Color32 = Color32::from_rgb(0xC4, 0x4B, 0x40);
-pub const DANGER_SOFT: Color32 = Color32::from_rgb(0xFB, 0xE8, 0xE5);
-pub const WARNING_TEXT: Color32 = Color32::from_rgb(0x8A, 0x4A, 0x2A);
-pub const WARNING_SOFT: Color32 = Color32::from_rgb(0xFB, 0xEE, 0xE3);
+pub const SUCCESS: Color32 = Color32::from_rgb(0x16, 0xA3, 0x4A);
+pub const SUCCESS_HOVER: Color32 = Color32::from_rgb(0x15, 0x80, 0x3D);
+pub const SUCCESS_SOFT: Color32 = Color32::from_rgb(0xDC, 0xFC, 0xE7);
+pub const DANGER: Color32 = Color32::from_rgb(0xDC, 0x26, 0x26);
+pub const DANGER_SOFT: Color32 = Color32::from_rgb(0xFE, 0xE2, 0xE2);
+pub const WARNING_TEXT: Color32 = Color32::from_rgb(0xC2, 0x41, 0x0C);
+pub const WARNING_SOFT: Color32 = Color32::from_rgb(0xFF, 0xED, 0xD5);
 pub const WHITE: Color32 = Color32::WHITE;
 
 // ---------------------------------------------------------------------------
@@ -130,13 +130,13 @@ pub fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-/// Applies the light, warm theme used throughout the app.
+/// Applies the light Tailwind-like theme used throughout the app.
 pub fn install_style(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Light);
     let mut style = (*ctx.global_style()).clone();
 
     style.spacing.item_spacing = Vec2::new(8.0, 8.0);
-    style.spacing.button_padding = Vec2::new(14.0, 8.0);
+    style.spacing.button_padding = Vec2::new(12.0, 6.0);
     style.spacing.menu_margin = egui::Margin::same(6);
     style.interaction.tooltip_delay = 0.7;
     style.spacing.scroll.bar_width = 8.0;
@@ -150,30 +150,31 @@ pub fn install_style(ctx: &egui::Context) {
 
     style
         .text_styles
-        .insert(egui::TextStyle::Body, regular(14.5));
+        .insert(egui::TextStyle::Body, regular(14.0));
     style
         .text_styles
-        .insert(egui::TextStyle::Button, medium(14.0));
+        .insert(egui::TextStyle::Button, medium(13.5));
     style
         .text_styles
         .insert(egui::TextStyle::Small, regular(12.0));
     style
         .text_styles
-        .insert(egui::TextStyle::Heading, bold(28.0));
+        .insert(egui::TextStyle::Heading, bold(24.0));
 
     let visuals = &mut style.visuals;
     *visuals = egui::Visuals::light();
     visuals.panel_fill = BG;
-    visuals.window_fill = BG;
+    visuals.window_fill = CARD;
     visuals.extreme_bg_color = CARD;
     visuals.faint_bg_color = FIELD_SOFT;
     visuals.override_text_color = Some(INK);
-    visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(0xE8, 0x70, 0x4B, 74);
+    visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(0x25, 0x63, 0xEB, 74);
     visuals.selection.stroke = Stroke::new(1.0, INK);
     visuals.text_cursor.stroke = Stroke::new(2.0, ACCENT);
     visuals.hyperlink_color = ACCENT_TEXT;
     visuals.window_stroke = Stroke::new(1.0, BORDER);
-    visuals.window_corner_radius = egui::CornerRadius::same(12);
+    visuals.window_corner_radius = egui::CornerRadius::same(10);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
 
     ctx.set_global_style(style);
 }
@@ -202,7 +203,7 @@ pub fn soft_shadow(alpha_value: u8) -> Shadow {
         offset: [0, 3],
         blur: 14,
         spread: 0,
-        color: Color32::from_rgba_unmultiplied(31, 42, 39, alpha_value),
+        color: Color32::from_rgba_unmultiplied(31, 41, 55, alpha_value),
     }
 }
 

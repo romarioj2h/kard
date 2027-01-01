@@ -6,7 +6,7 @@ use crate::markdown::MarkdownEditorState;
 use crate::model::*;
 use crate::storage;
 
-fn press(app: &mut KardApp, key: Key) {
+fn press_with_mod(app: &mut KardApp, key: Key, modifiers: Modifiers) {
     let ctx = Context::default();
     let raw = RawInput {
         events: vec![Event::Key {
@@ -14,13 +14,17 @@ fn press(app: &mut KardApp, key: Key) {
             physical_key: None,
             pressed: true,
             repeat: false,
-            modifiers: Modifiers::NONE,
+            modifiers,
         }],
         ..Default::default()
     };
     ctx.begin_pass(raw);
     app.handle_keyboard(&ctx);
     let _ = ctx.end_pass();
+}
+
+fn press(app: &mut KardApp, key: Key) {
+    press_with_mod(app, key, Modifiers::NONE);
 }
 
 fn card_title(app: &KardApp, id: CardId) -> String {
@@ -173,6 +177,20 @@ fn state_roundtrips_through_disk() {
     let mut app = KardApp::seeded();
     let list_id = app.lists[0].id;
     let card_id = app.lists[0].cards[0].id;
+    app.title = "Persisted workspace".to_string();
+    app.background = Some(Background::Gradient {
+        angle: 135.0,
+        stops: vec![
+            GradientStop {
+                color: "#667eea".to_string(),
+                position: 0.0,
+            },
+            GradientStop {
+                color: "#764ba2".to_string(),
+                position: 100.0,
+            },
+        ],
+    });
     app.apply_action(UiAction::CommitInlineListTitle {
         list: list_id,
         text: "Persisted list".to_string(),
@@ -198,6 +216,8 @@ fn state_roundtrips_through_disk() {
     app.save_to_path(&path).unwrap();
     let loaded = KardApp::load_from_path(&path).unwrap();
     assert_eq!(loaded.lists.len(), app.lists.len());
+    assert_eq!(loaded.title, "Persisted workspace");
+    assert_eq!(loaded.background, app.background);
     assert_eq!(loaded.lists[0].title, "Persisted list");
     let card = loaded.locate_card(card_id).unwrap().1;
     assert_eq!(card.title, "Persisted card");

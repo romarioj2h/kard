@@ -3,11 +3,16 @@ use eframe::egui::{self, CentralPanel, Context, Frame, Margin, Panel, Stroke, Ui
 
 use crate::app::KardApp;
 use crate::archive::show_archive_modal;
-use crate::board::render_main;
-use crate::board_chrome::render_footer;
+use crate::background_picker;
+use crate::board::render_board;
+use crate::board_chrome::render_header;
+use crate::data::{self, DataDialogOutcome};
 use crate::dialogs::show_dialog;
 use crate::markdown;
 use crate::model::*;
+use crate::overlays;
+use crate::sidebar::render_sidebar;
+use crate::storage;
 use crate::theme::*;
 
 impl App for KardApp {
@@ -23,40 +28,67 @@ impl App for KardApp {
         let ctx = ui.ctx().clone();
         self.normalize_focus();
 
-        let mut scroll_to_focus = false;
-        if self.dialog.is_none() && self.inline_edit.is_none() && !self.archive_open {
-            scroll_to_focus = self.handle_keyboard(&ctx);
+        let interactive_board = self.dialog.is_none()
+            && self.inline_edit.is_none()
+            && !self.archive_open
+            && !self.help_open
+            && !self.background_open
+            && self.data_dialog.is_none()
+            && !self.easter_open;
+        let mut scroll_to_focus = self.scroll_to_focus;
+        self.scroll_to_focus = false;
+        if interactive_board && !ctx.egui_wants_keyboard_input() && self.handle_keyboard(&ctx) {
+            scroll_to_focus = true;
         }
 
         let mut actions = Vec::new();
         let mut inline_edit = self.inline_edit.take();
 
-        Panel::bottom("board_footer")
+        let sidebar_width = if self.sidebar_collapsed { 64.0 } else { 256.0 };
+        Panel::left("workspace_sidebar")
             .resizable(false)
+            .exact_size(sidebar_width)
             .show_separator_line(false)
-            .frame(Frame::new().fill(BG).inner_margin(Margin {
-                left: 32,
-                right: 28,
+            .frame(Frame::new().fill(SIDEBAR).inner_margin(Margin {
+                left: 8,
+                right: 8,
                 top: 0,
                 bottom: 8,
             }))
             .show(ui, |ui| {
-                let width = ui.available_width();
-                render_footer(ui, &self.lists, width);
+                render_sidebar(
+                    ui,
+                    &mut self.sidebar_collapsed,
+                    &self.lists,
+                    self.focus,
+                    &mut actions,
+                    &mut self.logo_clicks,
+                    &mut self.logo_last_click,
+                );
+            });
+
+        Panel::top("workspace_header")
+            .resizable(false)
+            .show_separator_line(true)
+            .frame(Frame::new().fill(CARD).inner_margin(Margin {
+                left: 20,
+                right: 16,
+                top: 10,
+                bottom: 10,
+            }))
+            .show(ui, |ui| {
+                if render_header(ui, &mut self.title, self.archive.len(), &mut actions) {
+                    self.dirty = true;
+                }
             });
 
         CentralPanel::default()
-            .frame(Frame::new().fill(BG).inner_margin(Margin {
-                left: 32,
-                right: 28,
-                top: 18,
-                bottom: 0,
-            }))
+            .frame(Frame::new().fill(BG))
             .show(ui, |ui| {
-                render_main(
+                render_board(
                     ui,
                     &self.lists,
-                    self.archive.len(),
+                    self.background.as_ref(),
                     self.focus,
                     &mut actions,
                     &mut inline_edit,
@@ -67,6 +99,9 @@ impl App for KardApp {
         self.inline_edit = inline_edit;
         self.apply_actions(actions);
         self.normalize_focus();
+        if self.scroll_to_focus {
+            ctx.request_repaint();
+        }
 
         if let Some(mut dialog) = self.dialog.take() {
             let result = show_dialog(&ctx, &mut dialog);
@@ -74,12 +109,59 @@ impl App for KardApp {
                 DialogResult::Keep => self.dialog = Some(dialog),
                 DialogResult::Save => self.save_dialog(dialog),
                 DialogResult::Cancel => {}
+                DialogResult::Archive => {
+                    if let Dialog::EditCard { card, .. } = dialog {
+                        self.apply_action(UiAction::ArchiveCard(card));
+                    }
+                }
             }
         }
         if self.archive_open {
             if let Some(action) = show_archive_modal(&ctx, &self.archive, &mut self.archive_editor)
             {
                 self.apply_action(action);
+            }
+        }
+        if self.background_open {
+            let outcome = background_picker::show_background_picker(
+                &ctx,
+                &mut self.background,
+                &mut self.background_tab,
+                &mut self.background_custom_color,
+            );
+            if outcome.changed {
+                self.dirty = true;
+            }
+            if outcome.close {
+                self.background_open = false;
+            }
+        }
+        if self.help_open && overlays::show_help_modal(&ctx) {
+            self.help_open = false;
+        }
+        if self.easter_open && overlays::show_easter_egg(&ctx) {
+            self.easter_open = false;
+        }
+        if let Some(mut dialog) = self.data_dialog.take() {
+            match data::show_data_dialog(&ctx, &mut dialog) {
+                DataDialogOutcome::Keep => self.data_dialog = Some(dialog),
+                DataDialogOutcome::Close => {}
+                DataDialogOutcome::Run => {
+                    let path = storage::expand_user_path(&dialog.path);
+                    let result = match dialog.mode {
+                        DataDialogMode::Export => self
+                            .export_to_path(&path)
+                            .map(|()| format!("Exported to {}", path.display())),
+                        DataDialogMode::Import => self
+                            .import_from_path(&path)
+                            .map(|()| "Import successful!".to_owned()),
+                    };
+                    match result {
+                        Ok(message) => dialog.set_success(message),
+                        Err(error) => dialog.set_error(error),
+                    }
+                    self.data_dialog = Some(dialog);
+                }
             }
         }
         self.normalize_focus();
@@ -98,17 +180,17 @@ pub(crate) fn configure_style(ctx: &Context) {
         style.visuals.window_stroke = Stroke::new(1.0, BORDER);
         style.visuals.window_shadow = soft_shadow(28);
         style.visuals.popup_shadow = soft_shadow(28);
-        style.visuals.window_corner_radius = egui::CornerRadius::same(14);
-        style.visuals.menu_corner_radius = egui::CornerRadius::same(12);
+        style.visuals.window_corner_radius = egui::CornerRadius::same(10);
+        style.visuals.menu_corner_radius = egui::CornerRadius::same(8);
 
         style.visuals.widgets.inactive.bg_fill = CARD;
         style.visuals.widgets.inactive.weak_bg_fill = FIELD_SOFT;
         style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
         style.visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, INK);
 
-        style.visuals.widgets.hovered.bg_fill = ACCENT_SOFT;
-        style.visuals.widgets.hovered.weak_bg_fill = ACCENT_SOFT;
-        style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, alpha(ACCENT, 100));
+        style.visuals.widgets.hovered.bg_fill = FIELD_SOFT;
+        style.visuals.widgets.hovered.weak_bg_fill = FIELD_SOFT;
+        style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, BORDER_STRONG);
         style.visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, INK);
 
         style.visuals.widgets.active.bg_fill = ACCENT_SOFT;

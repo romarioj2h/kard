@@ -1,13 +1,13 @@
 use eframe::egui::{
-    Align, Align2, Color32, Frame, Key, Label, Layout, Margin, Modifiers, RichText, ScrollArea,
-    Sense, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2,
+    self, Align, Align2, Frame, Key, Label, Layout, Margin, Modifiers, RichText, ScrollArea, Sense,
+    Stroke, TextEdit, Ui, pos2, vec2,
 };
 use eframe::epaint::Shadow;
 
-use crate::card::{paint_card_accent, render_card};
+use crate::card::render_card;
 use crate::model::*;
 use crate::theme::*;
-use crate::widgets::{IconKind, icon_button, soft_add_button};
+use crate::widgets::{IconKind, icon_button, pill_button, soft_add_button};
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_list_contents(
@@ -20,23 +20,19 @@ pub(crate) fn render_list_contents(
     next: Option<ListId>,
     scroll_to_focus: bool,
     inner_height: f32,
+    card_targets: &mut Vec<CardDropTarget>,
 ) {
     let editing_title = matches!(
         inline_edit,
         Some(InlineEdit::ListTitle { list: id, .. }) if *id == list.id
     );
 
-    // Colored top bar gives each list its identity without heavy saturation.
-    let (bar_rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
-    ui.painter().rect_filled(bar_rect, 2.0, list.color.accent());
-    ui.add_space(8.0);
-
     if editing_title {
         let frame = Frame::new()
-            .fill(FIELD_SOFT)
-            .stroke(Stroke::new(1.0, ACCENT))
-            .corner_radius(10)
-            .inner_margin(Margin::symmetric(10, 4));
+            .fill(CARD)
+            .stroke(Stroke::new(1.5, ACCENT))
+            .corner_radius(6)
+            .inner_margin(Margin::symmetric(8, 4));
         frame.show(ui, |ui| {
             ui.set_width(ui.available_width());
             if let Some(InlineEdit::ListTitle { text, focus, .. }) = inline_edit.as_mut() {
@@ -44,7 +40,7 @@ pub(crate) fn render_list_contents(
                     TextEdit::singleline(text)
                         .frame(Frame::NONE)
                         .desired_width(f32::INFINITY)
-                        .font(medium(15.5))
+                        .font(semibold(14.5))
                         .text_color(INK)
                         .margin(Margin::symmetric(2, 2)),
                 );
@@ -65,14 +61,14 @@ pub(crate) fn render_list_contents(
         });
     } else {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.spacing_mut().item_spacing.x = 6.0;
 
-            let (dot_rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+            let (dot_rect, _) = ui.allocate_exact_size(vec2(8.0, 16.0), Sense::hover());
             ui.painter()
-                .circle_filled(dot_rect.center(), 5.0, list.color.accent());
+                .circle_filled(dot_rect.center(), 4.0, list.color.accent());
 
             let title_response = ui.add(
-                Label::new(RichText::new(&list.title).font(semibold(16.0)).color(INK))
+                Label::new(RichText::new(&list.title).font(semibold(14.5)).color(INK))
                     .sense(Sense::click())
                     .truncate(),
             );
@@ -103,26 +99,12 @@ pub(crate) fn render_list_contents(
                 }
             });
 
-            let count_galley =
-                ui.painter()
-                    .layout_no_wrap(list.cards.len().to_string(), semibold(10.5), MUTED);
-            let badge_w = (count_galley.size().x + 16.0).max(24.0);
-            let (badge_rect, _) = ui.allocate_exact_size(vec2(badge_w, 20.0), Sense::hover());
-            ui.painter().rect_filled(badge_rect, 10.0, FIELD_SOFT);
-            ui.painter().galley(
-                pos2(
-                    badge_rect.center().x - count_galley.size().x * 0.5,
-                    badge_rect.center().y - count_galley.size().y * 0.5,
-                ),
-                count_galley,
-                MUTED,
-            );
-
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
                 if icon_button(
                     ui,
                     ui.make_persistent_id(("delete_list", list.id.0)),
-                    IconKind::Trash,
+                    IconKind::X,
                     "Delete this list",
                 ) {
                     actions.push(UiAction::DeleteList(list.id));
@@ -139,16 +121,7 @@ pub(crate) fn render_list_contents(
         });
     }
 
-    ui.add_space(8.0);
-    let (line_rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-    ui.painter().line_segment(
-        [
-            pos2(line_rect.left(), line_rect.center().y),
-            pos2(line_rect.right(), line_rect.center().y),
-        ],
-        Stroke::new(1.0, HAIRLINE),
-    );
-    ui.add_space(8.0);
+    ui.add_space(6.0);
 
     let body_rect = ui.available_rect_before_wrap();
     let body_response = ui
@@ -166,7 +139,7 @@ pub(crate) fn render_list_contents(
         inline_edit,
         Some(InlineEdit::NewCard { list: id, .. }) if *id == list.id
     );
-    let cards_max_h = (inner_height - 58.0 - 42.0).max(72.0);
+    let cards_max_h = (inner_height - 88.0).max(72.0);
     ScrollArea::vertical()
         .id_salt(("cards_scroll", list.id.0))
         .max_height(cards_max_h)
@@ -177,7 +150,7 @@ pub(crate) fn render_list_contents(
                 render_empty_list_placeholder(ui);
             }
             for card in &list.cards {
-                render_card(
+                if let Some(rect) = render_card(
                     ui,
                     card,
                     list,
@@ -187,7 +160,9 @@ pub(crate) fn render_list_contents(
                     actions,
                     inline_edit,
                     scroll_to_focus,
-                );
+                ) {
+                    card_targets.push((list.id, card.id, rect));
+                }
                 ui.add_space(8.0);
             }
             if creating_here {
@@ -195,39 +170,31 @@ pub(crate) fn render_list_contents(
             }
         });
 
-    ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-        if soft_add_button(
-            ui,
-            ui.make_persistent_id(("add_card", list.id.0)),
-            "Add card",
-        ) {
-            actions.push(UiAction::OpenNewCard(list.id));
-        }
-    });
+    ui.add_space(6.0);
+    if soft_add_button(
+        ui,
+        ui.make_persistent_id(("add_card", list.id.0)),
+        "Add a card",
+    ) {
+        actions.push(UiAction::OpenNewCard(list.id));
+    }
 }
 
 pub(crate) fn render_empty_list_placeholder(ui: &mut Ui) {
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 96.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 72.0), Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect(
-        rect,
-        12.0,
-        Color32::from_rgb(0xFB, 0xF8, 0xF3),
-        Stroke::new(1.0, HAIRLINE),
-        StrokeKind::Inside,
-    );
     painter.text(
         pos2(rect.center().x, rect.center().y - 8.0),
         Align2::CENTER_CENTER,
-        "Double-click to add a card",
+        "No cards yet",
         medium(12.5),
         MUTED,
     );
     painter.text(
-        pos2(rect.center().x, rect.center().y + 11.0),
+        pos2(rect.center().x, rect.center().y + 10.0),
         Align2::CENTER_CENTER,
-        "or drag a card here",
+        "Double-click to add a card",
         regular(11.0),
         FAINT,
     );
@@ -241,56 +208,107 @@ pub(crate) fn render_inline_new_card(
 ) {
     let frame = Frame::new()
         .fill(CARD)
-        .stroke(Stroke::new(1.5, ACCENT))
-        .corner_radius(12)
-        .inner_margin(Margin {
-            left: 15,
-            right: 12,
-            top: 10,
-            bottom: 10,
-        })
+        .stroke(Stroke::new(1.0, BORDER_STRONG))
+        .corner_radius(8)
+        .inner_margin(Margin::same(10))
         .shadow(Shadow {
-            offset: [0, 4],
-            blur: 18,
+            offset: [0, 2],
+            blur: 10,
             spread: 0,
-            color: alpha(ACCENT, 36),
+            color: alpha(INK, 18),
         });
     let mut requested_scroll = false;
     let frame_response = frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
-        if let Some(InlineEdit::NewCard { text, focus, .. }) = inline_edit.as_mut() {
-            let response = ui.add(
-                TextEdit::singleline(text)
-                    .frame(Frame::NONE)
-                    .hint_text("Card title…")
-                    .desired_width(f32::INFINITY)
-                    .font(semibold(14.5))
-                    .text_color(INK)
-                    .margin(Margin::symmetric(0, 3)),
-            );
-            if *focus {
-                response.request_focus();
-                *focus = false;
-                requested_scroll = true;
+        let mut commit = false;
+        let mut cancel = false;
+        let mut value = String::new();
+        {
+            if let Some(InlineEdit::NewCard { text, focus, .. }) = inline_edit.as_mut() {
+                let field = Frame::new()
+                    .fill(CARD)
+                    .stroke(Stroke::new(1.0, BORDER_STRONG))
+                    .corner_radius(6)
+                    .inner_margin(Margin::symmetric(8, 6));
+                let field_response = field.show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(
+                        TextEdit::singleline(text)
+                            .frame(Frame::NONE)
+                            .hint_text("Enter card title...")
+                            .desired_width(f32::INFINITY)
+                            .font(regular(13.5))
+                            .text_color(INK)
+                            .margin(Margin::ZERO),
+                    )
+                });
+                let response = field_response.inner;
+                if *focus {
+                    response.request_focus();
+                    *focus = false;
+                    requested_scroll = true;
+                }
+                if response.has_focus() {
+                    ui.painter().rect_stroke(
+                        field_response.response.rect,
+                        6.0,
+                        Stroke::new(1.5, ACCENT),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let (add_rect, _) = ui.allocate_exact_size(vec2(80.0, 28.0), Sense::hover());
+                    if pill_button(
+                        ui,
+                        ui.make_persistent_id("inline_add_card_btn"),
+                        add_rect,
+                        "Add Card",
+                        true,
+                        !text.trim().is_empty(),
+                    ) {
+                        commit = true;
+                        value = text.clone();
+                    }
+                    let (cancel_rect, _) = ui.allocate_exact_size(vec2(60.0, 28.0), Sense::hover());
+                    if pill_button(
+                        ui,
+                        ui.make_persistent_id("inline_cancel_card_btn"),
+                        cancel_rect,
+                        "Cancel",
+                        false,
+                        true,
+                    ) {
+                        cancel = true;
+                    }
+                });
+                let escape = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+                let enter = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+                if escape {
+                    cancel = true;
+                } else if enter {
+                    commit = true;
+                    value = text.clone();
+                } else if response.lost_focus() && !commit && !cancel {
+                    commit = true;
+                    value = text.clone();
+                }
             }
-            let escape = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-            let enter = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
-            if escape {
-                *inline_edit = None;
-            } else if enter || response.lost_focus() {
-                let value = text.trim().to_owned();
-                *inline_edit = None;
-                if !value.is_empty() {
+        }
+        if cancel || commit {
+            *inline_edit = None;
+            if commit {
+                let trimmed = value.trim().to_owned();
+                if !trimmed.is_empty() {
                     actions.push(UiAction::CreateCardInline {
                         list: list_id,
-                        title: value,
+                        title: trimmed,
                     });
                 }
             }
         }
     });
     let rect = frame_response.response.rect;
-    paint_card_accent(ui, rect, PaletteColor::Slate.accent());
     if requested_scroll {
         ui.scroll_to_rect(rect, Some(Align::Center));
     }

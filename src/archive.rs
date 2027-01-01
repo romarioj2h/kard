@@ -4,11 +4,11 @@ use eframe::egui::{
 };
 
 use crate::app::KardApp;
-use crate::card::paint_card_accent;
+use crate::data::format_unix_date;
 use crate::markdown::{self, MarkdownEditorState};
 use crate::model::*;
 use crate::theme::*;
-use crate::widgets::pill_button;
+use crate::widgets::{IconKind, danger_soft_button, icon_button, pill_button, soft_primary_button};
 
 impl KardApp {
     pub(crate) fn archive_card(&mut self, card_id: CardId) {
@@ -26,6 +26,7 @@ impl KardApp {
                     list_id: list.id,
                     list_title: list.title.clone(),
                     list_color: list.color,
+                    archived_at: crate::data::unix_now(),
                 });
                 if focus.list == Some(list.id) && focus.card == Some(card_id) {
                     let next_card = if list.cards.is_empty() {
@@ -117,89 +118,100 @@ pub(crate) fn show_archive_modal(
 ) -> Option<UiAction> {
     let mut action = None;
     let viewport = ctx.content_rect();
+    let modal_width = (viewport.width() - 48.0).clamp(320.0, 720.0);
+    let max_list_height = (viewport.height() * 0.8 - 170.0).max(140.0);
     let modal_id = Id::new("archive_dialog");
     let modal = egui::Modal::new(modal_id)
-        .area(egui::Modal::default_area(modal_id).default_size(viewport.size()))
-        .frame(Frame::new().fill(CARD).inner_margin(Margin::same(24)))
+        .frame(
+            Frame::new()
+                .fill(CARD)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(12)
+                .inner_margin(Margin::same(24))
+                .shadow(soft_shadow(36)),
+        )
         .show(ctx, |ui| {
-            let content_width = (viewport.width() - 48.0).max(320.0);
-            let content_height = (viewport.height() - 48.0).max(200.0);
-            ui.allocate_ui_with_layout(
-                vec2(content_width, content_height),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    ui.set_width(content_width);
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.label(
-                                RichText::new("ARCHIVE")
-                                    .font(semibold(10.0))
-                                    .color(ACCENT_TEXT),
-                            );
-                            ui.label(RichText::new("Archived cards").font(bold(24.0)).color(INK));
-                            let count = archive.len();
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} archived card{}",
-                                    count,
-                                    if count == 1 { "" } else { "s" }
-                                ))
-                                .font(regular(11.5))
-                                .color(MUTED),
-                            );
-                        });
-                        ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
-                            let (close_rect, _) =
-                                ui.allocate_exact_size(vec2(88.0, 34.0), Sense::hover());
-                            if pill_button(
-                                ui,
-                                Id::new("archive_close"),
-                                close_rect,
-                                "Close",
-                                false,
-                                true,
-                            ) {
-                                action = Some(UiAction::CloseArchive);
-                            }
-                        });
-                    });
-                    ui.add_space(14.0);
-                    let list_height = (content_height - 86.0).max(120.0);
-                    ScrollArea::vertical()
-                        .id_salt("archive_scroll")
-                        .max_height(list_height)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            if archive.is_empty() {
-                                let (rect, _) = ui.allocate_exact_size(
-                                    vec2(ui.available_width(), 220.0),
-                                    Sense::hover(),
-                                );
-                                let painter = ui.painter_at(rect);
-                                painter.text(
-                                    pos2(rect.center().x, rect.center().y - 10.0),
-                                    Align2::CENTER_CENTER,
-                                    "No archived cards",
-                                    semibold(16.0),
-                                    MUTED,
-                                );
-                                painter.text(
-                                    pos2(rect.center().x, rect.center().y + 14.0),
-                                    Align2::CENTER_CENTER,
-                                    "Use a card's context menu to archive it.",
-                                    regular(12.5),
-                                    FAINT,
-                                );
-                            } else {
-                                for archived in archive {
-                                    render_archived_card(ui, archived, editor_state, &mut action);
-                                    ui.add_space(10.0);
-                                }
-                            }
-                        });
-                },
+            ui.set_width(modal_width);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Archived Cards")
+                            .font(semibold(18.0))
+                            .color(INK),
+                    );
+                    let count = archive.len();
+                    ui.label(
+                        RichText::new(format!(
+                            "{} archived card{}",
+                            count,
+                            if count == 1 { "" } else { "s" }
+                        ))
+                        .font(regular(12.0))
+                        .color(MUTED),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
+                    if icon_button(ui, Id::new("archive_close_x"), IconKind::X, "Close archive") {
+                        action = Some(UiAction::CloseArchive);
+                    }
+                });
+            });
+            ui.add_space(14.0);
+            ScrollArea::vertical()
+                .id_salt("archive_scroll")
+                .max_height(max_list_height)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    if archive.is_empty() {
+                        let (rect, _) = ui
+                            .allocate_exact_size(vec2(ui.available_width(), 180.0), Sense::hover());
+                        let painter = ui.painter_at(rect);
+                        painter.text(
+                            pos2(rect.center().x, rect.center().y - 10.0),
+                            Align2::CENTER_CENTER,
+                            "No archived cards",
+                            semibold(16.0),
+                            MUTED,
+                        );
+                        painter.text(
+                            pos2(rect.center().x, rect.center().y + 14.0),
+                            Align2::CENTER_CENTER,
+                            "Archive a card from its context menu to see it here.",
+                            regular(12.5),
+                            FAINT,
+                        );
+                    } else {
+                        for archived in archive {
+                            render_archived_card(ui, archived, editor_state, &mut action);
+                            ui.add_space(10.0);
+                        }
+                    }
+                });
+            ui.add_space(14.0);
+            let (line_rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+            ui.painter().line_segment(
+                [
+                    pos2(line_rect.left(), line_rect.center().y),
+                    pos2(line_rect.right(), line_rect.center().y),
+                ],
+                Stroke::new(1.0, HAIRLINE),
             );
+            ui.add_space(12.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (close_rect, _) = ui.allocate_exact_size(vec2(84.0, 36.0), Sense::hover());
+                if pill_button(
+                    ui,
+                    Id::new("archive_close"),
+                    close_rect,
+                    "Close",
+                    false,
+                    true,
+                ) {
+                    action = Some(UiAction::CloseArchive);
+                }
+            });
         });
     if modal.should_close() {
         action = Some(UiAction::CloseArchive);
@@ -214,71 +226,77 @@ pub(crate) fn render_archived_card(
     action: &mut Option<UiAction>,
 ) {
     let frame = Frame::new()
-        .fill(archived.color.card_bg())
-        .stroke(Stroke::new(1.0, archived.color.border()))
-        .corner_radius(14)
-        .inner_margin(Margin {
-            left: 18,
-            right: 14,
-            top: 12,
-            bottom: 12,
-        });
-    let response = frame.show(ui, |ui| {
+        .fill(CARD)
+        .stroke(Stroke::new(1.0, BORDER))
+        .corner_radius(8)
+        .inner_margin(Margin::symmetric(12, 12));
+    frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
+        let full_width = ui.available_width();
+        let controls_width = 224.0;
+        let text_width = (full_width - 16.0 - controls_width).max(140.0);
         ui.horizontal(|ui| {
-            let controls_width = 228.0;
-            let text_width = (ui.available_width() - controls_width).max(140.0);
+            let (dot_rect, _) = ui.allocate_exact_size(vec2(10.0, 20.0), Sense::hover());
+            let dot_color = if archived.color == PaletteColor::Slate {
+                BORDER_STRONG
+            } else {
+                archived.color.accent()
+            };
+            ui.painter().circle_filled(
+                pos2(dot_rect.center().x, dot_rect.top() + 7.0),
+                4.0,
+                dot_color,
+            );
             ui.vertical(|ui| {
                 ui.set_width(text_width);
                 ui.label(
                     RichText::new(&archived.title)
-                        .font(semibold(15.5))
+                        .font(semibold(14.0))
                         .color(INK),
                 );
-                ui.label(
-                    RichText::new(format!("Archived from {}", archived.list_title))
-                        .font(regular(11.0))
-                        .color(MUTED),
-                );
+                let date = format_unix_date(archived.archived_at);
+                let meta = if date.is_empty() {
+                    format!("From: {}", archived.list_title)
+                } else {
+                    format!("From: {}  •  Archived {}", archived.list_title, date)
+                };
+                ui.label(RichText::new(meta).font(regular(11.0)).color(MUTED));
+                if !archived.description.trim().is_empty() {
+                    ui.add_space(8.0);
+                    Frame::new()
+                        .fill(BG)
+                        .stroke(Stroke::new(1.0, BORDER))
+                        .corner_radius(6)
+                        .inner_margin(Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            markdown::markdown_preview(ui, &archived.description, editor_state);
+                        });
+                }
             });
             ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
-                let (delete_rect, _) = ui.allocate_exact_size(vec2(118.0, 30.0), Sense::hover());
-                if pill_button(
-                    ui,
-                    ui.make_persistent_id(("archive_delete", archived.id.0)),
-                    delete_rect,
-                    "Delete forever",
-                    false,
-                    true,
-                ) {
-                    *action = Some(UiAction::DeleteArchivedCard(archived.id));
-                }
-                ui.add_space(6.0);
-                let (restore_rect, _) = ui.allocate_exact_size(vec2(84.0, 30.0), Sense::hover());
-                if pill_button(
+                let (restore_rect, _) = ui.allocate_exact_size(vec2(86.0, 30.0), Sense::hover());
+                if soft_primary_button(
                     ui,
                     ui.make_persistent_id(("archive_restore", archived.id.0)),
                     restore_rect,
                     "Restore",
                     true,
-                    true,
                 ) {
                     *action = Some(UiAction::RestoreArchivedCard(archived.id));
                 }
+                ui.add_space(6.0);
+                let (delete_rect, _) = ui.allocate_exact_size(vec2(118.0, 30.0), Sense::hover());
+                if danger_soft_button(
+                    ui,
+                    ui.make_persistent_id(("archive_delete", archived.id.0)),
+                    delete_rect,
+                    "Delete forever",
+                    true,
+                ) {
+                    *action = Some(UiAction::DeleteArchivedCard(archived.id));
+                }
             });
         });
-        if !archived.description.trim().is_empty() {
-            ui.add_space(10.0);
-            Frame::new()
-                .fill(BG)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(10)
-                .inner_margin(Margin::same(10))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    markdown::markdown_preview(ui, &archived.description, editor_state);
-                });
-        }
     });
-    paint_card_accent(ui, response.response.rect, archived.color.accent());
 }

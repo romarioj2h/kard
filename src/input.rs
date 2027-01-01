@@ -6,21 +6,44 @@ use crate::model::*;
 
 impl KardApp {
     pub(crate) fn handle_keyboard(&mut self, ctx: &Context) -> bool {
-        let (left, right, up, down, enter) = ctx.input_mut(|i| {
-            (
-                i.consume_key(Modifiers::NONE, Key::ArrowLeft),
-                i.consume_key(Modifiers::NONE, Key::ArrowRight),
-                i.consume_key(Modifiers::NONE, Key::ArrowUp),
-                i.consume_key(Modifiers::NONE, Key::ArrowDown),
-                i.consume_key(Modifiers::NONE, Key::Enter),
-            )
+        let (left, right, up, down, enter, shift_enter, delete, help_key) = ctx.input_mut(|i| {
+            let left = i.consume_key(Modifiers::NONE, Key::ArrowLeft);
+            let right = i.consume_key(Modifiers::NONE, Key::ArrowRight);
+            let up = i.consume_key(Modifiers::NONE, Key::ArrowUp);
+            let down = i.consume_key(Modifiers::NONE, Key::ArrowDown);
+            let shift_enter = i.consume_key(Modifiers::SHIFT, Key::Enter);
+            let enter = i.consume_key(Modifiers::NONE, Key::Enter);
+            let delete = i.consume_key(Modifiers::NONE, Key::Delete);
+            let help_key = i.consume_key(Modifiers::SHIFT, Key::Questionmark)
+                || i.consume_key(Modifiers::NONE, Key::Questionmark)
+                || i.consume_key(Modifiers::SHIFT, Key::Slash);
+            (left, right, up, down, enter, shift_enter, delete, help_key)
         });
 
-        if !left && !right && !up && !down && !enter {
+        if !left && !right && !up && !down && !enter && !shift_enter && !delete && !help_key {
             return false;
         }
-
+        if help_key {
+            self.help_open = true;
+            return false;
+        }
         self.normalize_focus();
+        if shift_enter {
+            if let Some(list_id) = self.focus.list {
+                self.inline_edit = Some(InlineEdit::NewCard {
+                    list: list_id,
+                    text: String::new(),
+                    focus: true,
+                });
+            }
+            return false;
+        }
+        if delete {
+            if let Some(card_id) = self.focus.card {
+                self.archive_card(card_id);
+            }
+            return false;
+        }
         if self.lists.is_empty() {
             return false;
         }

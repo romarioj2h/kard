@@ -227,9 +227,9 @@ pub(super) fn render_markdown_image(
     let ctx = ui.ctx().clone();
     let loaded = load_image_cached(&ctx, &image.source, &mut state.image_cache);
     Frame::new()
-        .fill(Color32::from_rgb(0xFB, 0xF9, 0xF6))
+        .fill(CARD)
         .stroke(Stroke::new(1.0, BORDER))
-        .corner_radius(10)
+        .corner_radius(8)
         .inner_margin(Margin::same(10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());

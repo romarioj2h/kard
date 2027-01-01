@@ -1,6 +1,6 @@
 use eframe::egui::{
-    Align, Align2, Button, Color32, CursorIcon, Frame, Id, Key, Label, LayerId, Margin, Modifiers,
-    Order, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, vec2,
+    Align, Align2, Button, CursorIcon, Frame, Id, Key, Label, LayerId, Margin, Modifiers, Order,
+    Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, vec2,
 };
 use eframe::epaint::Shadow;
 
@@ -18,7 +18,7 @@ pub(crate) fn render_card(
     actions: &mut Vec<UiAction>,
     inline_edit: &mut Option<InlineEdit>,
     scroll_to_focus: bool,
-) {
+) -> Option<Rect> {
     let focused = focus.card == Some(card.id);
     let editing = matches!(
         inline_edit,
@@ -45,9 +45,9 @@ pub(crate) fn render_card(
     let frame = Frame::new()
         .fill(card.color.card_bg())
         .stroke(Stroke::new(stroke_width, stroke_color))
-        .corner_radius(12)
+        .corner_radius(8)
         .inner_margin(Margin {
-            left: 15,
+            left: 12,
             right: 12,
             top: 10,
             bottom: 10,
@@ -62,9 +62,9 @@ pub(crate) fn render_card(
                     TextEdit::singleline(text)
                         .frame(Frame::NONE)
                         .desired_width(f32::INFINITY)
-                        .font(semibold(14.5))
+                        .font(medium(14.0))
                         .text_color(INK)
-                        .margin(Margin::symmetric(0, 3)),
+                        .margin(Margin::symmetric(0, 2)),
                 );
                 if *focus {
                     response.request_focus();
@@ -82,11 +82,10 @@ pub(crate) fn render_card(
             }
         });
         let rect = frame_response.response.rect;
-        paint_card_accent(ui, rect, card.color.accent());
         if focused {
             ui.painter().rect_stroke(
                 rect.expand(3.0),
-                15.0,
+                11.0,
                 Stroke::new(3.0, alpha(ACCENT, 26)),
                 StrokeKind::Outside,
             );
@@ -94,31 +93,26 @@ pub(crate) fn render_card(
         if scroll_to_focus && focused {
             ui.scroll_to_rect(rect, Some(Align::Center));
         }
-        return;
+        return None;
     }
 
-    let scope_response = ui.scope(|ui| {
-        let frame_response = frame.show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.add(Label::new(RichText::new(&card.title).font(semibold(14.5)).color(INK)).wrap());
-        });
-        paint_card_accent(ui, frame_response.response.rect, card.color.accent());
+    let frame_response = frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.add(Label::new(RichText::new(&card.title).font(medium(14.0)).color(INK)).wrap());
     });
 
-    let card_rect = scope_response.response.rect;
+    let card_rect = frame_response.response.rect;
     let id = Id::new(("card", card.id.0));
     let response = ui
         .interact(card_rect, id, Sense::click_and_drag())
         .on_hover_cursor(CursorIcon::PointingHand);
-    response.dnd_set_drag_payload(CardDrag {
-        card: card.id,
-        from_list: list.id,
-    });
+    let _ = list;
+    response.dnd_set_drag_payload(CardDrag { card: card.id });
 
     if focused {
         ui.painter().rect_stroke(
             card_rect.expand(3.0),
-            15.0,
+            11.0,
             Stroke::new(3.0, alpha(ACCENT, 26)),
             StrokeKind::Outside,
         );
@@ -131,14 +125,8 @@ pub(crate) fn render_card(
     if hover > 0.0 {
         ui.painter().rect_stroke(
             card_rect,
-            12.0,
-            Stroke::new(
-                1.0,
-                alpha(
-                    mix(card.color.accent(), ACCENT, 0.25),
-                    (hover * 150.0) as u8,
-                ),
-            ),
+            8.0,
+            Stroke::new(1.0, alpha(mix(BORDER, ACCENT, 0.25), (hover * 150.0) as u8)),
             StrokeKind::Inside,
         );
     }
@@ -182,7 +170,7 @@ pub(crate) fn render_card(
                 );
                 let painter = ui.painter_at(rect);
                 if selected {
-                    painter.circle_stroke(rect.center(), 9.2, Stroke::new(1.8, INK));
+                    painter.circle_stroke(rect.center(), 9.4, Stroke::new(1.8, INK));
                 } else if hover > 0.0 {
                     painter.circle_stroke(
                         rect.center(),
@@ -190,9 +178,25 @@ pub(crate) fn render_card(
                         Stroke::new(1.2, alpha(option.accent(), (hover * 180.0) as u8)),
                     );
                 }
-                painter.circle_filled(rect.center(), 6.8, option.accent());
+                if option == PaletteColor::Slate {
+                    painter.circle_filled(rect.center(), 7.0, CARD);
+                    painter.circle_stroke(rect.center(), 7.0, Stroke::new(1.2, BORDER_STRONG));
+                } else {
+                    painter.circle_filled(rect.center(), 7.0, option.accent());
+                }
                 if selected {
-                    paint_check(&painter, rect.center() + vec2(0.0, 0.1), 8.0, WHITE, 1.5);
+                    let check_color = if option == PaletteColor::Slate {
+                        ACCENT_TEXT
+                    } else {
+                        WHITE
+                    };
+                    paint_check(
+                        &painter,
+                        rect.center() + vec2(0.0, 0.1),
+                        8.0,
+                        check_color,
+                        1.5,
+                    );
                 }
                 if response.clicked() {
                     actions.push(UiAction::SetCardColor {
@@ -234,14 +238,8 @@ pub(crate) fn render_card(
             ui.close();
         }
     });
-}
 
-pub(crate) fn paint_card_accent(ui: &Ui, rect: Rect, color: Color32) {
-    let strip = Rect::from_min_size(
-        rect.min + vec2(4.0, 10.0),
-        vec2(3.0, (rect.height() - 20.0).max(4.0)),
-    );
-    ui.painter().rect_filled(strip, 1.5, color);
+    Some(card_rect)
 }
 
 pub(crate) fn paint_drag_ghost(ui: &Ui, card: &Card) {
@@ -251,28 +249,26 @@ pub(crate) fn paint_drag_ghost(ui: &Ui, card: &Card) {
     let painter = ui
         .ctx()
         .layer_painter(LayerId::new(Order::Tooltip, Id::new("card_drag_ghost")));
-    let size = vec2(248.0, 48.0);
+    let size = vec2(248.0, 46.0);
     let rect = Rect::from_min_size(pointer + vec2(14.0, 14.0), size);
-    painter.add(soft_shadow(30).as_shape(rect, 12.0));
+    painter.add(soft_shadow(30).as_shape(rect, 8.0));
     painter.rect(
         rect,
-        12.0,
+        8.0,
         card.color.card_bg(),
         Stroke::new(1.5, ACCENT),
         StrokeKind::Inside,
     );
-    let accent = Rect::from_min_size(rect.min + vec2(4.0, 10.0), vec2(3.0, rect.height() - 20.0));
-    painter.rect_filled(accent, 1.5, card.color.accent());
 
     let mut title = card.title.clone();
     if title.chars().count() > 30 {
         title = title.chars().take(29).collect::<String>() + "…";
     }
     painter.text(
-        rect.left_center() + vec2(16.0, 0.0),
+        rect.left_center() + vec2(14.0, 0.0),
         Align2::LEFT_CENTER,
         title,
-        semibold(14.0),
+        medium(13.5),
         INK,
     );
 }

@@ -35,3 +35,17 @@ create a trello like app with the following features:
 - double click in list (out of a card) to create a new card, inline just the title
 - drag with mouse should scroll through lists
 - rename the project to Kard
+- collapsible sidebar with list navigation, collapse/expand, and data actions
+- editable workspace title in the top bar
+- archive button with count, background picker button, shortcut help button
+- board backgrounds (solid presets, custom hex color, gradient presets, remove)
+- keyboard help overlay (`?`) listing all shortcuts
+- Shift+Enter creates a card inline in the focused list
+- Delete archives the focused card
+- drag cards to reorder within a list or before a target card in another list
+- delete list archives all of its cards
+- archive button in the edit-card dialog
+- export/import JSON data backup with `~/` path support
+- archived cards show archived date and support restore/delete forever
+- Malbec-inspired Tailwind-style visual design (dark sidebar, gray canvas, white header/cards, blue accent)
+- goat easter egg after clicking the logo 5 times

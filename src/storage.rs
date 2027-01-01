@@ -31,6 +31,35 @@ pub fn data_home() -> PathBuf {
     base.unwrap_or_else(std::env::temp_dir)
 }
 
+/// User's home directory, used for export/import `~` path expansion.
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+/// Expands a leading `~/` in user-supplied paths.
+pub fn expand_user_path(input: &str) -> PathBuf {
+    let trimmed = input.trim();
+    if trimmed == "~" {
+        if let Some(home) = home_dir() {
+            return home;
+        }
+    } else if let Some(rest) = trimmed.strip_prefix("~/") {
+        if let Some(home) = home_dir() {
+            return home.join(rest);
+        }
+    }
+    let path = PathBuf::from(trimmed);
+    if path.is_absolute() || trimmed.is_empty() {
+        path
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(&path))
+            .unwrap_or(path)
+    }
+}
+
 /// Base directory for Kard's persistent data.
 pub fn data_dir() -> PathBuf {
     data_home().join("kard")

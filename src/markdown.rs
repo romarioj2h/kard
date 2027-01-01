@@ -19,7 +19,7 @@ use render::render_markdown;
 
 pub(crate) use paste::handle_paste_input;
 
-const LINK_COLOR: Color32 = Color32::from_rgb(0x2D, 0x6A, 0xA8);
+const LINK_COLOR: Color32 = Color32::from_rgb(0x25, 0x63, 0xEB);
 pub const DESCRIPTION_EDITOR_ID: &str = "card_description_markdown";
 
 #[derive(Default)]
@@ -48,10 +48,10 @@ struct MarkdownImage {
 
 pub fn markdown_editor(ui: &mut Ui, description: &mut String, state: &mut MarkdownEditorState) {
     let frame = Frame::new()
-        .fill(Color32::from_rgb(0xFB, 0xF9, 0xF6))
+        .fill(CARD)
         .stroke(Stroke::new(1.0, BORDER_STRONG))
-        .corner_radius(12)
-        .inner_margin(Margin::symmetric(12, 8));
+        .corner_radius(8)
+        .inner_margin(Margin::symmetric(10, 8));
     let inner = frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         TextEdit::multiline(description)
@@ -81,14 +81,8 @@ pub fn markdown_editor(ui: &mut Ui, description: &mut String, state: &mut Markdo
 
     if output.response.has_focus() {
         ui.painter().rect_stroke(
-            frame_rect.expand(3.0),
-            15.0,
-            Stroke::new(3.0, alpha(ACCENT, 26)),
-            StrokeKind::Outside,
-        );
-        ui.painter().rect_stroke(
             frame_rect,
-            12.0,
+            8.0,
             Stroke::new(1.5, ACCENT),
             StrokeKind::Inside,
         );

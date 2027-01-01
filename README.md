@@ -1,6 +1,6 @@
 # Kard (Rust + egui)
 
-Kard is a small Trello-like desktop app built with Rust and `eframe`/`egui`.
+Kard is a small Trello-like vibecoded desktop app built with Rust and `eframe`/`egui`.
 
 ## Platform support
 
@@ -27,27 +27,42 @@ cargo test --offline
 
 ## Features
 
+### Layout & sidebar
+
+- Malbec-inspired interface: dark collapsible sidebar, white top bar, gray canvas,
+  rounded gray lists, white/colored cards, and blue primary actions.
+- Sidebar shows all lists; click a list to focus/scroll to it in the board.
+- Sidebar collapses to an icon rail and expands again.
+- Sidebar **Data** actions export/import a JSON backup file.
+- Click the sidebar logo 5 times for a small goat easter egg.
+- Editable workspace title in the top bar.
+
 ### Board
 
 - Create, edit, and delete lists (title + color).
 - Create, edit, and delete cards (title + Markdown description + color).
-- Full-width board layout with no side panel.
+- **Add another list** inline at the end of the board; empty boards open a list dialog.
 - Card list view shows **titles only**; descriptions are edited in the card popup.
 - Single-click a card to open its editor.
 - Double-click an empty list area to create a card inline with a title-only input.
 - Inline title editing for cards and lists.
-- Move cards between lists by dragging, or via the card context menu.
+- Move cards between lists by dragging, drop a card before another card to reorder,
+  or use the card context menu's Move left / Move right.
 - Drag the board background to scroll horizontally through lists.
 - Dragging a card near the left/right board edge auto-scrolls.
+- Board background picker: 18 solid presets, custom hex color, 8 gradient presets,
+  and remove-background action.
 - Context menus:
   - Card: Edit, Edit title, color selector (9 palette swatches), Move left, Move right, Archive, Delete.
   - List title: Edit list, Edit title, Add card, Delete list.
+- Deleting a list archives its cards instead of permanently removing them.
 
 ### Card editor
 
-- Full-window card popup with scrollable content and fixed bottom action buttons.
+- Centered card popup with scrollable body and fixed bottom action buttons.
 - Title, Markdown source editor, live rendered preview, and color picker.
 - `Ctrl+Enter` saves; `Esc` saves an existing card/list or cancels when creating a new one.
+- **Archive** button in the edit-card dialog footer.
 
 ### Markdown descriptions
 
@@ -62,24 +77,35 @@ cargo test --offline
 
 ### Archive
 
-- Archive cards from the card context menu instead of deleting them.
+- Archive cards from the card context menu, the card editor, or `Delete` on a focused card.
 - Header **Archive** button (with count) opens the Archive view.
-- Archive view shows archived cards with title, source list, color, and rendered Markdown preview.
+- Archive view shows archived cards with title, source list, archived date, color, and rendered Markdown preview, sorted newest first.
 - Supports **Restore** (fresh card ID, back to original list; falls back to another/fresh list if the original list was deleted) and **Delete forever**.
 
-### Keyboard navigation
+### Keyboard shortcuts
 
 - Arrow Left/Right move between lists (preserving/clamping card index).
 - Arrow Up/Down move between cards; Up from the first card moves to the list header.
 - Enter opens the editor for the focused card/list.
-- Esc saves edits (cancels when creating a new card/list).
+- Shift+Enter creates a card inline in the focused list.
+- Delete archives the focused card.
+- `?` (Shift + ?) toggles the keyboard shortcut help overlay.
+- Esc saves edits (cancels when creating a new card/list) or closes overlays/modals.
+- Ctrl+Enter saves any dialog.
+
+### Data export / import
+
+- **Export data** writes a pretty-printed JSON backup containing workspace title,
+  background, lists, cards, archive, and `next_id` (versioned bundle).
+- **Import data** validates and loads a backup through the same path dialog.
+- Paths accept `~/...` expansion and absolute/relative paths.
 
 ### Persistence
 
 Data is stored under the platform app data directory, on Linux typically `~/.local/share/kard/` (or `$XDG_DATA_HOME/kard/`):
 
-- `state.json` — lists, cards, descriptions, colors, ordering, and `next_id`.
-- `archive.json` — archived cards, including source list metadata.
+- `state.json` — workspace title, background, lists, cards, descriptions, colors, ordering, and `next_id`.
+- `archive.json` — archived cards, including source list metadata and archived timestamps.
 - `images/` — pasted/imported image files referenced from Markdown descriptions.
 - `state.json.bak` / `archive.json.bak` — previous valid backups.
 

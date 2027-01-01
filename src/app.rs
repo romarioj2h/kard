@@ -20,6 +20,18 @@ pub(crate) struct KardApp {
     pub(crate) dirty: bool,
     pub(crate) archive_dirty: bool,
     pub(crate) persistence_enabled: bool,
+    pub(crate) title: String,
+    pub(crate) background: Option<Background>,
+    pub(crate) sidebar_collapsed: bool,
+    pub(crate) logo_clicks: u32,
+    pub(crate) logo_last_click: f64,
+    pub(crate) help_open: bool,
+    pub(crate) background_open: bool,
+    pub(crate) background_tab: u8,
+    pub(crate) background_custom_color: String,
+    pub(crate) data_dialog: Option<DataDialog>,
+    pub(crate) easter_open: bool,
+    pub(crate) scroll_to_focus: bool,
 }
 
 impl KardApp {
@@ -83,6 +95,7 @@ impl KardApp {
             },
             None => Focus::default(),
         };
+        let title = normalize_title(&persisted.title, &default_workspace_title());
         Self {
             lists: persisted.lists,
             next_id,
@@ -95,12 +108,26 @@ impl KardApp {
             dirty: false,
             archive_dirty: false,
             persistence_enabled: false,
+            title,
+            background: persisted.background,
+            sidebar_collapsed: false,
+            logo_clicks: 0,
+            logo_last_click: 0.0,
+            help_open: false,
+            background_open: false,
+            background_tab: 0,
+            background_custom_color: "#3b82f6".to_owned(),
+            data_dialog: None,
+            easter_open: false,
+            scroll_to_focus: false,
         }
     }
 
     pub(crate) fn save_to_path(&self, path: &Path) -> Result<(), String> {
         let persisted = PersistedState {
             version: STATE_VERSION,
+            title: self.title.clone(),
+            background: self.background.clone(),
             next_id: self.next_id,
             lists: self.lists.clone(),
         };
@@ -152,6 +179,18 @@ impl KardApp {
             dirty: false,
             archive_dirty: false,
             persistence_enabled: false,
+            title: default_workspace_title(),
+            background: None,
+            sidebar_collapsed: false,
+            logo_clicks: 0,
+            logo_last_click: 0.0,
+            help_open: false,
+            background_open: false,
+            background_tab: 0,
+            background_custom_color: "#3b82f6".to_owned(),
+            data_dialog: None,
+            easter_open: false,
+            scroll_to_focus: false,
         };
 
         let todo = app.seed_list("To Do", PaletteColor::Blue);
